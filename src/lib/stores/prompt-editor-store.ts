@@ -23,7 +23,6 @@ interface PromptEditorState {
   previewOpen: boolean;
   insertVariableOpen: boolean;
   insertPromptOpen: boolean;
-  saveMessage: string;
   initializeFromPrompt: (prompt: PromptWithRelations) => void;
   setTitle: (title: string) => void;
   setContent: (content: string) => void;
@@ -55,7 +54,6 @@ interface PromptEditorState {
   setPreviewOpen: (open: boolean) => void;
   setInsertVariableOpen: (open: boolean) => void;
   setInsertPromptOpen: (open: boolean) => void;
-  setSaveMessage: (message: string) => void;
   reset: () => void;
 }
 
@@ -79,7 +77,6 @@ const initialState = {
   previewOpen: false,
   insertVariableOpen: false,
   insertPromptOpen: false,
-  saveMessage: "",
 };
 
 export const usePromptEditorStore = create<PromptEditorState>((set, get) => ({
@@ -131,6 +128,5 @@ export const usePromptEditorStore = create<PromptEditorState>((set, get) => ({
   setPreviewOpen: (previewOpen) => set({ previewOpen }),
   setInsertVariableOpen: (insertVariableOpen) => set({ insertVariableOpen }),
   setInsertPromptOpen: (insertPromptOpen) => set({ insertPromptOpen }),
-  setSaveMessage: (saveMessage) => set({ saveMessage }),
   reset: () => set(initialState),
 }));

@@ -63,9 +63,8 @@ export default function PromptsPage() {
   };
 
   const handleDuplicate = async (id: string) => {
-    const duplicate = await promptRepository.duplicate(id);
+    await promptRepository.duplicate(id);
     await refresh();
-    router.push(`/prompts/${duplicate.id}`);
   };
 
   const handleSearch = () => {

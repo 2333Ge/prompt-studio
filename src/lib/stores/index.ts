@@ -9,7 +9,7 @@ import type { PromptQueryOptions } from "@/types";
 export { usePromptEditorStore } from "./prompt-editor-store";
 
 interface UIState {
-  editorPanelTab: "variables" | "versions" | "results" | "schema" | "translation";
+  editorPanelTab: "variables" | "versions" | "results" | "schema" | "translation" | "review";
   variableValues: Record<string, unknown>;
   query: PromptQueryOptions;
   setEditorPanelTab: (tab: UIState["editorPanelTab"]) => void;
@@ -123,5 +123,44 @@ export const useSettingsStore = create<SettingsState>()(
       setTranslationTargetLanguage: (lang) => set({ translationTargetLanguage: lang }),
     }),
     { name: "prompt-studio-settings" },
+  ),
+);
+
+export interface AiQuickSite {
+  id: string;
+  name: string;
+  url: string;
+}
+
+interface AiFabState {
+  position: { left: number; top: number } | null;
+  customSites: AiQuickSite[];
+  setPosition: (position: { left: number; top: number }) => void;
+  addCustomSite: (site: Omit<AiQuickSite, "id">) => void;
+  removeCustomSite: (id: string) => void;
+}
+
+export const useAiFabStore = create<AiFabState>()(
+  persist(
+    (set) => ({
+      position: null,
+      customSites: [],
+      setPosition: (position) => set({ position }),
+      addCustomSite: (site) =>
+        set((state) => ({
+          customSites: [...state.customSites, { ...site, id: crypto.randomUUID() }],
+        })),
+      removeCustomSite: (id) =>
+        set((state) => ({
+          customSites: state.customSites.filter((site) => site.id !== id),
+        })),
+    }),
+    {
+      name: "prompt-studio-ai-fab",
+      partialize: (state) => ({
+        position: state.position,
+        customSites: state.customSites,
+      }),
+    },
   ),
 );

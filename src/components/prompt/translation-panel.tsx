@@ -26,6 +26,7 @@ export function TranslationPanel({ content }: TranslationPanelProps) {
   const apiKey = storedApiKey || getEnvApiKey();
   const targetLanguage = useSettingsStore((state) => state.translationTargetLanguage);
   const setTranslationTargetLanguage = useSettingsStore((state) => state.setTranslationTargetLanguage);
+  const [reasoning, setReasoning] = useState("");
   const [translated, setTranslated] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -33,19 +34,28 @@ export function TranslationPanel({ content }: TranslationPanelProps) {
   const handleTranslate = async () => {
     setLoading(true);
     setError("");
+    setReasoning("");
+    setTranslated("");
     try {
       const result = await translateText(content, {
         apiKey,
         model: resolveTextModel(textModel),
         targetLanguage,
+        onDelta: (update) => {
+          setReasoning(update.reasoning);
+          setTranslated(update.content);
+        },
       });
-      setTranslated(result);
+      setReasoning(result.reasoning);
+      setTranslated(result.content);
     } catch (err) {
       setError(err instanceof Error ? err.message : "翻译失败");
     } finally {
       setLoading(false);
     }
   };
+
+  const hasOutput = Boolean(reasoning || translated);
 
   return (
     <div className="space-y-4">
@@ -81,10 +91,25 @@ export function TranslationPanel({ content }: TranslationPanelProps) {
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
-          {translated && (
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/30 p-3 text-sm">
-              {translated}
-            </pre>
+          {(hasOutput || loading) && (
+            <div className="space-y-3">
+              {(reasoning || (loading && !translated)) && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">思考过程</p>
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
+                    {reasoning || "…"}
+                  </pre>
+                </div>
+              )}
+              {(translated || (loading && reasoning)) && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">翻译结果</p>
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/30 p-3 text-sm">
+                    {translated || (loading ? "…" : "")}
+                  </pre>
+                </div>
+              )}
+            </div>
           )}
         </CardContent>
       </Card>

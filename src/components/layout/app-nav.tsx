@@ -2,9 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Braces, FolderTree, Home, Moon, Settings, Sparkles, Sun, Tags } from "lucide-react";
+import { Braces, FolderTree, Home, Menu, Moon, Settings, Sparkles, Sun, Tags } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { usePrivacyStore } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +23,10 @@ const navItems = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
+function isNavActive(pathname: string, href: string) {
+  return pathname === href || (href !== "/" && pathname.startsWith(href));
+}
+
 export function AppNav() {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
@@ -24,7 +34,31 @@ export function AppNav() {
 
   return (
     <header className="flex h-14 items-center justify-between border-b px-4">
-      <div className="flex items-center gap-6">
+      <div className="flex items-center gap-2 md:gap-6">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="md:hidden" aria-label="打开导航">
+              <Menu className="h-5 w-5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-48">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = isNavActive(pathname, item.href);
+              return (
+                <DropdownMenuItem key={item.href} asChild>
+                  <Link
+                    href={item.href}
+                    className={cn(active && "bg-accent text-accent-foreground")}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </Link>
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <button
           type="button"
           className="flex items-center gap-2 font-semibold"
@@ -37,7 +71,7 @@ export function AppNav() {
         <nav className="hidden items-center gap-1 md:flex">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
+            const active = isNavActive(pathname, item.href);
             return (
               <Link
                 key={item.href}

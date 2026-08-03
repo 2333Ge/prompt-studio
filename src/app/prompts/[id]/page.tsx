@@ -34,11 +34,13 @@ import { SchemaEditorPanel } from "@/components/prompt/schema-editor-panel";
 import { VersionPanel } from "@/components/prompt/version-panel";
 import { ResultPanel } from "@/components/prompt/result-panel";
 import { TranslationPanel } from "@/components/prompt/translation-panel";
+import { ReviewPanel } from "@/components/prompt/review-panel";
 import { TagMultiSelect } from "@/components/prompt/tag-multi-select";
 import { CategorySelect } from "@/components/prompt/category-select";
 import { EditorInsertToolbar } from "@/components/prompt/editor-insert-toolbar";
 import { InsertVariablePicker } from "@/components/prompt/insert-variable-picker";
 import { InsertPromptDialog } from "@/components/prompt/insert-prompt-dialog";
+import { AiQuickLaunchFab } from "@/components/prompt/ai-quick-launch-fab";
 import type { MonacoEditorHandle } from "@/components/prompt/monaco-editor";
 
 const MonacoEditor = dynamic(() => import("@/components/prompt/monaco-editor"), { ssr: false });
@@ -121,9 +123,6 @@ export default function PromptEditorPage() {
             <Eye className="h-4 w-4" />
             预览
           </Button>
-          {editor.saveMessage && (
-            <span className="text-sm text-muted-foreground">{editor.saveMessage}</span>
-          )}
         </div>
       </div>
 
@@ -220,12 +219,13 @@ export default function PromptEditorPage() {
             onValueChange={(value) => setEditorPanelTab(value as typeof editorPanelTab)}
             className="flex min-h-0 flex-1 flex-col"
           >
-            <TabsList className="grid w-full shrink-0 grid-cols-5">
+            <TabsList className="grid w-full shrink-0 grid-cols-6">
               <TabsTrigger value="variables">变量</TabsTrigger>
               <TabsTrigger value="schema">Schema</TabsTrigger>
               <TabsTrigger value="versions">版本</TabsTrigger>
               <TabsTrigger value="results">结果</TabsTrigger>
               <TabsTrigger value="translation">翻译</TabsTrigger>
+              <TabsTrigger value="review">审查</TabsTrigger>
             </TabsList>
             <TabsContent
               value="variables"
@@ -274,6 +274,13 @@ export default function PromptEditorPage() {
               className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
             >
               <TranslationPanel content={editor.filledContent || editor.content} />
+            </TabsContent>
+            <TabsContent
+              value="review"
+              forceMount
+              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+            >
+              <ReviewPanel content={editor.filledContent || editor.content} />
             </TabsContent>
           </Tabs>
         </aside>
@@ -348,6 +355,8 @@ export default function PromptEditorPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AiQuickLaunchFab />
     </div>
   );
 }

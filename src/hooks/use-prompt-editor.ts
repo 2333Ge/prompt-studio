@@ -10,6 +10,7 @@ import {
 } from "@/lib/repositories/dexie-repositories";
 import { usePromptEditorStore } from "@/lib/stores/prompt-editor-store";
 import { useUIStore } from "@/lib/stores";
+import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/utils";
 import { fillTemplate, parseVariables, buildVariablePlaceholder } from "@/lib/variables/parser";
 import { resolveFieldsForKeys } from "@/lib/variables/global-field-registry";
@@ -17,9 +18,30 @@ import type { Category, Tag, VariableFieldDefinition } from "@/types";
 import { usePrompt } from "./use-prompts";
 import { useUnsavedChanges } from "./use-unsaved-changes";
 
-function flashMessage(setSaveMessage: (msg: string) => void, message: string) {
-  setSaveMessage(message);
-  setTimeout(() => setSaveMessage(""), 2000);
+function fieldsForKeys(
+  keys: string[],
+  schemaFields: Record<string, VariableFieldDefinition> | null | undefined,
+  resolved: Record<string, VariableFieldDefinition>,
+): Record<string, VariableFieldDefinition> {
+  const fields: Record<string, VariableFieldDefinition> = {};
+  for (const key of keys) {
+    fields[key] = schemaFields?.[key] ?? resolved[key];
+  }
+  return fields;
+}
+
+function initialVariableValues(
+  content: string,
+  saved: Record<string, unknown> | undefined,
+  schemaFields: Record<string, VariableFieldDefinition> | null | undefined,
+): Record<string, unknown> {
+  const values = { ...(saved ?? {}) };
+  for (const key of parseVariables(content)) {
+    if (key in values) continue;
+    const fallback = schemaFields?.[key]?.default;
+    if (fallback !== undefined) values[key] = fallback;
+  }
+  return values;
 }
 
 export function usePromptEditor(promptId: string) {
@@ -50,7 +72,6 @@ export function usePromptEditor(promptId: string) {
     previewOpen,
     insertVariableOpen,
     insertPromptOpen,
-    saveMessage,
     initializeFromPrompt,
     setTitle,
     setContent,
@@ -70,12 +91,12 @@ export function usePromptEditor(promptId: string) {
     setPreviewOpen,
     setInsertVariableOpen,
     setInsertPromptOpen,
-    setSaveMessage,
     reset,
   } = editor;
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [baselineVariableValues, setBaselineVariableValues] = useState<Record<string, unknown>>({});
 
   const loadedFieldsKey = useRef<string | null>(null);
   const prevParsedVariablesRef = useRef<string[]>([]);
@@ -92,8 +113,14 @@ export function usePromptEditor(promptId: string) {
     if (!prompt) return;
 
     if (initializedPromptId.current !== prompt.id) {
+      const values = initialVariableValues(
+        prompt.content,
+        prompt.variableValues,
+        prompt.schema?.fields,
+      );
       initializeFromPrompt(prompt);
-      setVariableValues(prompt.variableValues ?? {});
+      setVariableValues(values);
+      setBaselineVariableValues(values);
       prevParsedVariablesRef.current = [];
       loadedFieldsKey.current = null;
       initializedPromptId.current = prompt.id;
@@ -109,7 +136,8 @@ export function usePromptEditor(promptId: string) {
     if (loadedFieldsKey.current === prompt.id) return;
 
     const keys = parseVariables(prompt.content);
-    void resolveFieldsForKeys(keys).then((fields) => {
+    void resolveFieldsForKeys(keys).then((resolved) => {
+      const fields = fieldsForKeys(keys, prompt.schema?.fields, resolved);
       setBaselineFields(fields);
       setDraftFields(fields);
       loadedFieldsKey.current = prompt.id;
@@ -126,12 +154,13 @@ export function usePromptEditor(promptId: string) {
     void (async () => {
       const resolved = await resolveFieldsForKeys(parsedVariables);
       if (cancelled) return;
+      const schemaFields = prompt?.schema?.fields;
       setDraftFields((current) => {
         const next = { ...current };
         let changed = false;
         for (const name of parsedVariables) {
           if (!(name in next)) {
-            next[name] = resolved[name];
+            next[name] = schemaFields?.[name] ?? resolved[name];
             changed = true;
           }
         }
@@ -142,29 +171,54 @@ export function usePromptEditor(promptId: string) {
     return () => {
       cancelled = true;
     };
-  }, [parsedVariables, setDraftFields]);
+  }, [parsedVariables, prompt?.schema?.fields, setDraftFields]);
 
   useEffect(() => {
     const prevSet = new Set(prevParsedVariablesRef.current);
     const newlyAdded = parsedVariables.filter((name) => !prevSet.has(name));
+    // 首次解析时自动补默认值，不算用户修改
+    const isInitialHydration = prevParsedVariablesRef.current.length === 0;
     prevParsedVariablesRef.current = parsedVariables;
 
     if (newlyAdded.length === 0) return;
 
     void (async () => {
       const resolved = await resolveFieldsForKeys(newlyAdded);
+      const schemaFields = prompt?.schema?.fields;
       const defaults: Record<string, unknown> = {};
       for (const name of newlyAdded) {
-        defaults[name] = resolved[name]?.default ?? draftFields[name]?.default ?? "";
+        defaults[name] =
+          schemaFields?.[name]?.default ??
+          draftFields[name]?.default ??
+          resolved[name]?.default ??
+          "";
       }
       mergeVariableValues(defaults);
+      if (isInitialHydration) {
+        setBaselineVariableValues((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          for (const [key, value] of Object.entries(defaults)) {
+            if (!(key in next)) {
+              next[key] = value;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
     })();
-  }, [draftFields, mergeVariableValues, parsedVariables]);
+  }, [draftFields, mergeVariableValues, parsedVariables, prompt?.schema?.fields]);
 
   const filledContent = useMemo(
     () => fillTemplate(content, variableValues, draftFields),
     [content, variableValues, draftFields],
   );
+
+  const fieldsReady = useMemo(() => {
+    if (!prompt) return false;
+    return parseVariables(content).every((key) => key in baselineFields);
+  }, [prompt, content, baselineFields]);
 
   const isDirty = useMemo(() => {
     if (!prompt) return false;
@@ -185,8 +239,8 @@ export function usePromptEditor(promptId: string) {
     if (isPrivate !== prompt.isPrivate) return true;
     if (currentTagIds !== savedTagIds) return true;
     if (newTagNames.length > 0) return true;
-    if (JSON.stringify(draftFields) !== JSON.stringify(baselineFields)) return true;
-    if (JSON.stringify(variableValues) !== JSON.stringify(prompt.variableValues ?? {})) return true;
+    if (fieldsReady && JSON.stringify(draftFields) !== JSON.stringify(baselineFields)) return true;
+    if (JSON.stringify(variableValues) !== JSON.stringify(baselineVariableValues)) return true;
 
     return false;
   }, [
@@ -203,7 +257,9 @@ export function usePromptEditor(promptId: string) {
     newTagNames,
     draftFields,
     baselineFields,
+    fieldsReady,
     variableValues,
+    baselineVariableValues,
   ]);
 
   const unsavedChanges = useUnsavedChanges(isDirty);
@@ -241,7 +297,8 @@ export function usePromptEditor(promptId: string) {
       allTags.map((tag) => tag.id),
     );
     setNewTagNames([]);
-    flashMessage(setSaveMessage, "已保存");
+    setBaselineVariableValues(variableValues);
+    toast.success("已保存");
     await refresh();
   }, [
     prompt,
@@ -260,7 +317,6 @@ export function usePromptEditor(promptId: string) {
     setNewCategoryName,
     setCategoryId,
     setNewTagNames,
-    setSaveMessage,
     refresh,
   ]);
 
@@ -287,9 +343,9 @@ export function usePromptEditor(promptId: string) {
       if (!prompt) return;
       await copyToClipboard(text);
       await promptRepository.touchLastUsed(prompt.id);
-      flashMessage(setSaveMessage, "已复制");
+      toast.success("已复制");
     },
-    [prompt, setSaveMessage],
+    [prompt],
   );
 
   const handleDuplicate = useCallback(async () => {
@@ -317,9 +373,9 @@ export function usePromptEditor(promptId: string) {
   const handleGlobalFieldSaved = useCallback(
     (fieldName: string, definition: VariableFieldDefinition) => {
       setBaselineFields((current) => ({ ...current, [fieldName]: definition }));
-      flashMessage(setSaveMessage, "全局变量已保存");
+      toast.success("全局变量已保存");
     },
-    [setBaselineFields, setSaveMessage],
+    [setBaselineFields],
   );
 
   const handleRollback = useCallback(
@@ -356,7 +412,6 @@ export function usePromptEditor(promptId: string) {
     previewOpen,
     insertVariableOpen,
     insertPromptOpen,
-    saveMessage,
     setTitle,
     setContent,
     setNotes,

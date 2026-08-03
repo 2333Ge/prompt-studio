@@ -135,7 +135,7 @@ erDiagram
  *图：示例性实体关系图，表示 Prompt 与版本、分类、标签、Schema 之间的关系。*  
 
 - **Prompt**：主实体，包含ID、标题、正文、当前版本ID、引用的 SchemaID 等字段。  
-- **PromptVersion**：保存每次发布的快照，只记录版本快照内容，不记录元数据（备注、标签等）。  
+- **PromptVersion**：保存每次发布的快照，只保存版本快照内容，不记录元数据（备注、标签等）。  
 - **Category**：一级分类表，与 Prompt 通过外键关联。  
 - **Tag**：标签表，以字符串形式存储；与 Prompt 通过多对多关联（可自行实现关联表 PromptTag）。  
 - **VariableSchema**：变量定义表。每个 Prompt 可引用一套 Schema（schemaId），Schema 记录各变量的类型、默认值、选项等。  

@@ -40,7 +40,7 @@ export function VariableFormPanel({
       const next = { ...current };
       for (const name of variableNames) {
         if (name in next) continue;
-        const field = fields[name] ?? prompt.schema?.fields[name];
+        const field = prompt.schema?.fields[name] ?? fields[name];
         if (!field) continue;
         next[name] = field.default ?? "";
         changed = true;
@@ -66,7 +66,8 @@ export function VariableFormPanel({
       </CardHeader>
       <CardContent className="space-y-4">
         {variableNames.map((name) => {
-          const field = fields[name] ?? prompt.schema?.fields[name] ?? { type: "text", title: name };
+          const field =
+            prompt.schema?.fields[name] ?? fields[name] ?? { type: "text" as const, title: name };
           return (
             <VariableField
               key={name}

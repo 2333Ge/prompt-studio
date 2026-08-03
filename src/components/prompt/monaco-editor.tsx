@@ -73,6 +73,10 @@ const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(function 
         readOnly,
         scrollBeyondLastLine: false,
         automaticLayout: true,
+        unicodeHighlight: {
+          ambiguousCharacters: false,
+          nonBasicASCII: false,
+        },
       }}
     />
   );

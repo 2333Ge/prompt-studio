@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
 import { Database, Eraser, Key, RefreshCw, Wrench } from "lucide-react";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { cn } from "@/lib/utils";
@@ -16,20 +15,14 @@ type DevAction = {
   icon: React.ReactNode;
   dangerous?: boolean;
   confirmMessage?: string;
-  run: () => Promise<string>;
+  run: () => Promise<void>;
 };
 
 export function DevTools() {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showFeedback = useCallback((message: string) => {
-    setFeedback(message);
-    window.setTimeout(() => setFeedback(null), 3000);
-  }, []);
 
   const handleEnter = () => {
     if (closeTimer.current) clearTimeout(closeTimer.current);
@@ -44,12 +37,11 @@ export function DevTools() {
     if (busy) return;
     setBusy(action.id);
     try {
-      const message = await action.run();
-      showFeedback(message);
-      router.refresh();
+      await action.run();
+      window.location.reload();
     } catch (error) {
-      showFeedback(error instanceof Error ? error.message : "操作失败");
-    } finally {
+      setFeedback(error instanceof Error ? error.message : "操作失败");
+      window.setTimeout(() => setFeedback(null), 3000);
       setBusy(null);
     }
   };
@@ -61,8 +53,7 @@ export function DevTools() {
       description: "覆盖写入 my-prompts 预埋数据",
       icon: <Database className="h-3.5 w-3.5" />,
       run: async () => {
-        const result = await initSeedData();
-        return `示例数据已加载（${result.imported} 条）`;
+        await initSeedData();
       },
     },
     {
@@ -73,8 +64,7 @@ export function DevTools() {
       dangerous: true,
       confirmMessage: "确定清空全部数据并重新导入示例？",
       run: async () => {
-        const result = await resetAndSeed();
-        return `已重置（${result.imported} 条）`;
+        await resetAndSeed();
       },
     },
     {
@@ -86,7 +76,6 @@ export function DevTools() {
       confirmMessage: "确定清空全部本地数据？",
       run: async () => {
         await clearAllData();
-        return "数据库已清空";
       },
     },
     {
@@ -95,11 +84,8 @@ export function DevTools() {
       description: "初始化密码 12345687 并写入一条隐私数据",
       icon: <Key className="h-3.5 w-3.5" />,
       run: async () => {
-        const { passwordHash, promptCreated } = await initPrivacyFeature();
+        const { passwordHash } = await initPrivacyFeature();
         usePrivacyStore.setState({ passwordHash, privacyModeEnabled: false });
-        return promptCreated
-          ? "隐私功能已初始化（密码 12345687，已写入示例隐私 Prompt）"
-          : "隐私功能已初始化（密码 12345687，隐私 Prompt 已存在）";
       },
     },
   ];

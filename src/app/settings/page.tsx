@@ -93,8 +93,8 @@ export default function SettingsPage() {
             </CardTitle>
             <CardDescription>
               {passwordHash
-                ? "隐私模式当前已关闭。连续点击顶部 Logo 10 次并输入密码可重新开启。"
-                : "隐私模式尚未初始化。连续点击顶部 Logo 10 次可设置密码并开启。"}
+                ? "隐私模式当前已关闭"
+                : "隐私模式尚未初始化"}
             </CardDescription>
           </CardHeader>
           <CardContent>
