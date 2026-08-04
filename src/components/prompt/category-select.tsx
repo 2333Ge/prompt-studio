@@ -112,6 +112,8 @@ export function CategorySelect({
       <div
         role="combobox"
         aria-expanded={open}
+        aria-controls="category-select-listbox"
+        aria-haspopup="listbox"
         className={cn(
           "inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border bg-background px-2 text-sm",
           open && "ring-2 ring-ring ring-offset-2 ring-offset-background",
@@ -164,7 +166,7 @@ export function CategorySelect({
               className="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
-          <div className="max-h-48 overflow-auto p-1">
+          <div id="category-select-listbox" role="listbox" className="max-h-48 overflow-auto p-1">
             {canCreate && (
               <button
                 type="button"

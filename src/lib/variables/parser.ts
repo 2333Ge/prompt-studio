@@ -49,7 +49,7 @@ export function fillTemplate(
   values: Record<string, unknown>,
   fields?: Record<string, VariableFieldDefinition>,
 ): string {
-  let body = content.replace(INLINE_PATTERN, (_, rawToken: string) => {
+  const body = content.replace(INLINE_PATTERN, (_, rawToken: string) => {
     const key = parseVariableToken(rawToken);
     const field = fields?.[key];
 
