@@ -26,12 +26,14 @@ import { schemaRepository } from "@/lib/repositories/dexie-repositories";
 import {
   findGlobalField,
   LOCAL_FIELD_SCHEMA_ID,
-  resolveFieldDefinition,
   saveGlobalFieldDefinition,
 } from "@/lib/variables/global-field-registry";
 import { FIELD_TYPE_OPTIONS } from "@/lib/variables/schema-builder";
+import { ImageUrlPreview } from "@/components/prompt/image-url-preview";
+import { SelectOptionsInput } from "@/components/prompt/select-options-input";
 import { VariablePrefixControls } from "@/components/prompt/variable-prefix-controls";
 import type { VariableFieldDefinition, VariableSchema } from "@/types";
+import { toast } from "sonner";
 
 interface SchemaEditorPanelProps {
   variableKey: string;
@@ -86,29 +88,7 @@ export function SchemaEditorPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variableNames.join("\0")]);
 
-  useEffect(() => {
-    if (variableNames.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const next = { ...fields };
-      let changed = false;
-      for (const name of variableNames) {
-        if (!(name in next)) {
-          next[name] = await resolveFieldDefinition(name);
-          changed = true;
-        }
-      }
-      if (!cancelled && changed) onFieldsChange(next);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variableKey]);
-
-  const [saveHint, setSaveHint] = useState<string | null>(null);
+  // 缺失字段由 usePromptEditor hydrate；此处异步 onFieldsChange 会在 baseline 就绪后覆盖 draft → 误报 dirty
 
   const persistField = async (fieldName: string, targetSchemaId?: string) => {
     const fieldDef = fields[fieldName];
@@ -116,8 +96,7 @@ export function SchemaEditorPanel({
 
     const schemaId = targetSchemaId ?? fieldSchemaIds[fieldName];
     if (!schemaId || schemaId === LOCAL_FIELD_SCHEMA_ID) {
-      setSaveHint("请先选择要加入的全局分组");
-      setTimeout(() => setSaveHint(null), 2500);
+      toast.warning("请先选择要加入的全局分组");
       return;
     }
 
@@ -129,8 +108,7 @@ export function SchemaEditorPanel({
   const handleSaveField = async (fieldName: string) => {
     const targetSchemaId = fieldSchemaIds[fieldName];
     if (!targetSchemaId || targetSchemaId === LOCAL_FIELD_SCHEMA_ID) {
-      setSaveHint("请先选择要加入的全局分组");
-      setTimeout(() => setSaveHint(null), 2500);
+      toast.warning("请先选择要加入的全局分组");
       return;
     }
 
@@ -194,7 +172,6 @@ export function SchemaEditorPanel({
       <p className="text-xs text-muted-foreground">
         局部变量仅当前 Prompt 有效；保存到全局后写入所选分组，所有 Prompt 共享。
       </p>
-      {saveHint && <p className="text-xs text-amber-600 dark:text-amber-400">{saveHint}</p>}
       {variableNames.map((name) => {
         const field = fields[name] ?? { type: "text", title: name };
         const targetSchemaId = fieldSchemaIds[name] ?? LOCAL_FIELD_SCHEMA_ID;
@@ -212,7 +189,7 @@ export function SchemaEditorPanel({
                     <SelectValue placeholder="选择 Schema 分组" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={LOCAL_FIELD_SCHEMA_ID}>局部变量（未加入分组）</SelectItem>
+                    <SelectItem value={LOCAL_FIELD_SCHEMA_ID}>局部变量（未加入全局）</SelectItem>
                     {templates.map((template) => (
                       <SelectItem key={template.id} value={template.id}>
                         {template.name}
@@ -253,20 +230,10 @@ export function SchemaEditorPanel({
               <VariablePrefixControls field={field} onChange={(patch) => updateField(name, patch)} />
 
               {field.type === "select" && (
-                <div className="space-y-2">
-                  <Label>选项（逗号分隔）</Label>
-                  <Input
-                    value={(field.options ?? []).join(", ")}
-                    onChange={(event) =>
-                      updateField(name, {
-                        options: event.target.value
-                          .split(",")
-                          .map((item) => item.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                  />
-                </div>
+                <SelectOptionsInput
+                  options={field.options}
+                  onChange={(nextOptions) => updateField(name, { options: nextOptions })}
+                />
               )}
 
               {field.type === "number" && (
@@ -303,7 +270,11 @@ export function SchemaEditorPanel({
                 <Input
                   value={String(field.default ?? "")}
                   onChange={(event) => updateField(name, { default: event.target.value })}
+                  placeholder={field.type === "image" ? "https://… 或已有图片地址" : undefined}
                 />
+                {field.type === "image" && (
+                  <ImageUrlPreview url={String(field.default ?? "")} frameClassName="h-32" />
+                )}
               </div>
               <div className="space-y-2">
                 <Label>描述</Label>

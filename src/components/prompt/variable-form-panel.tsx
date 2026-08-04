@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { mediaStorageAdapter } from "@/lib/storage/media-adapter";
+import { ImageUrlPreview } from "@/components/prompt/image-url-preview";
 import { useUIStore } from "@/lib/stores";
 import type { PromptWithRelations, VariableFieldDefinition } from "@/types";
 
@@ -40,7 +40,7 @@ export function VariableFormPanel({
       const next = { ...current };
       for (const name of variableNames) {
         if (name in next) continue;
-        const field = prompt.schema?.fields[name] ?? fields[name];
+        const field = fields[name] ?? prompt.schema?.fields[name];
         if (!field) continue;
         next[name] = field.default ?? "";
         changed = true;
@@ -67,7 +67,7 @@ export function VariableFormPanel({
       <CardContent className="space-y-4">
         {variableNames.map((name) => {
           const field =
-            prompt.schema?.fields[name] ?? fields[name] ?? { type: "text" as const, title: name };
+            fields[name] ?? prompt.schema?.fields[name] ?? { type: "text" as const, title: name };
           return (
             <VariableField
               key={name}
@@ -144,26 +144,19 @@ function VariableField({
             onChange={(event) => onChange(event.target.value)}
           />
         );
-      case "image":
+      case "image": {
+        const url = String(value ?? "");
         return (
-          <>
+          <div className="space-y-2">
             <Input
-              value={String(value ?? "")}
+              value={url}
               onChange={(event) => onChange(event.target.value)}
-              placeholder="图片 URL"
+              placeholder="https://… 或已有图片地址"
             />
-            <Input
-              type="file"
-              accept="image/*"
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                if (!file) return;
-                const url = await mediaStorageAdapter.upload(file);
-                onChange(url);
-              }}
-            />
-          </>
+            <ImageUrlPreview url={url} frameClassName="h-40" />
+          </div>
         );
+      }
       default:
         return (
           <Input

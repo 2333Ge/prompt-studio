@@ -11,12 +11,24 @@ import {
 import { usePromptEditorStore } from "@/lib/stores/prompt-editor-store";
 import { useUIStore } from "@/lib/stores";
 import { toast } from "sonner";
-import { copyToClipboard } from "@/lib/utils";
+import { copyToClipboard, deepEqual } from "@/lib/utils";
 import { fillTemplate, parseVariables, buildVariablePlaceholder } from "@/lib/variables/parser";
 import { resolveFieldsForKeys } from "@/lib/variables/global-field-registry";
 import type { Category, Tag, VariableFieldDefinition } from "@/types";
 import { usePrompt } from "./use-prompts";
 import { useUnsavedChanges } from "./use-unsaved-changes";
+
+function relevantVariableValues(
+  keys: string[],
+  values: Record<string, unknown>,
+  fields: Record<string, VariableFieldDefinition>,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const key of keys) {
+    result[key] = key in values ? values[key] : (fields[key]?.default ?? "");
+  }
+  return result;
+}
 
 function fieldsForKeys(
   keys: string[],
@@ -185,28 +197,23 @@ export function usePromptEditor(promptId: string) {
     void (async () => {
       const resolved = await resolveFieldsForKeys(newlyAdded);
       const schemaFields = prompt?.schema?.fields;
+      const currentValues = useUIStore.getState().variableValues;
       const defaults: Record<string, unknown> = {};
       for (const name of newlyAdded) {
+        // 只补缺失键，绝不覆盖已有/已保存的值
+        if (name in currentValues) continue;
         defaults[name] =
           schemaFields?.[name]?.default ??
           draftFields[name]?.default ??
           resolved[name]?.default ??
           "";
       }
-      mergeVariableValues(defaults);
+      if (Object.keys(defaults).length === 0) return;
+
       if (isInitialHydration) {
-        setBaselineVariableValues((prev) => {
-          const next = { ...prev };
-          let changed = false;
-          for (const [key, value] of Object.entries(defaults)) {
-            if (!(key in next)) {
-              next[key] = value;
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
+        setBaselineVariableValues((prev) => ({ ...prev, ...defaults }));
       }
+      mergeVariableValues(defaults);
     })();
   }, [draftFields, mergeVariableValues, parsedVariables, prompt?.schema?.fields]);
 
@@ -239,8 +246,17 @@ export function usePromptEditor(promptId: string) {
     if (isPrivate !== prompt.isPrivate) return true;
     if (currentTagIds !== savedTagIds) return true;
     if (newTagNames.length > 0) return true;
-    if (fieldsReady && JSON.stringify(draftFields) !== JSON.stringify(baselineFields)) return true;
-    if (JSON.stringify(variableValues) !== JSON.stringify(baselineVariableValues)) return true;
+    if (fieldsReady && !deepEqual(draftFields, baselineFields)) return true;
+
+    const keys = parseVariables(content);
+    if (
+      !deepEqual(
+        relevantVariableValues(keys, variableValues, draftFields),
+        relevantVariableValues(keys, baselineVariableValues, baselineFields),
+      )
+    ) {
+      return true;
+    }
 
     return false;
   }, [
@@ -298,6 +314,7 @@ export function usePromptEditor(promptId: string) {
     );
     setNewTagNames([]);
     setBaselineVariableValues(variableValues);
+    setBaselineFields(draftFields);
     toast.success("已保存");
     await refresh();
   }, [
@@ -311,12 +328,14 @@ export function usePromptEditor(promptId: string) {
     isFavorite,
     isPrivate,
     variableValues,
+    draftFields,
     tags,
     selectedTagIds,
     newTagNames,
     setNewCategoryName,
     setCategoryId,
     setNewTagNames,
+    setBaselineFields,
     refresh,
   ]);
 

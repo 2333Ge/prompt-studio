@@ -39,8 +39,11 @@ import {
   saveGlobalFieldDefinition,
 } from "@/lib/variables/global-field-registry";
 import { FIELD_TYPE_OPTIONS } from "@/lib/variables/schema-builder";
+import { ImageUrlPreview } from "@/components/prompt/image-url-preview";
+import { SelectOptionsInput } from "@/components/prompt/select-options-input";
 import { VariablePrefixControls } from "@/components/prompt/variable-prefix-controls";
 import type { VariableFieldDefinition, VariableFieldType, VariableSchema } from "@/types";
+import { toast } from "sonner";
 
 const defaultDefinition = (type: VariableFieldType = "text"): VariableFieldDefinition => ({
   type,
@@ -67,7 +70,6 @@ export default function VariablesPage() {
   const [fieldOriginalKeys, setFieldOriginalKeys] = useState<Record<string, string>>({});
   const [savingFieldKey, setSavingFieldKey] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
-  const [saveHint, setSaveHint] = useState<string | null>(null);
 
   const refresh = async () => {
     const schemaList = await schemaRepository.getTemplates();
@@ -99,7 +101,6 @@ export default function VariablesPage() {
     setFieldOwners({});
     setFieldOriginalKeys({});
     setExpandedFieldKey(null);
-    setSaveHint(null);
     setSchemaDialogOpen(true);
   };
 
@@ -116,7 +117,6 @@ export default function VariablesPage() {
     setFieldOwners(owners);
     setFieldOriginalKeys(originals);
     setExpandedFieldKey(null);
-    setSaveHint(null);
     setSchemaDialogOpen(true);
   };
 
@@ -193,12 +193,11 @@ export default function VariablesPage() {
     await syncEditingSchema(editingSchema.id);
     await refresh();
     setExpandedFieldKey(null);
-    setSaveHint(null);
   };
 
   const saveSchemaField = async (key: string) => {
     if (!editingSchema) {
-      setSaveHint("请先保存模板名称");
+      toast.warning("请先保存模板名称");
       return;
     }
 
@@ -415,8 +414,6 @@ export default function VariablesPage() {
                 {savingName ? "保存中..." : "保存"}
               </Button>
             </div>
-
-            {saveHint && <p className="text-sm text-amber-600 dark:text-amber-400">{saveHint}</p>}
 
             <div className="space-y-3">
               <div className="flex items-center justify-between">
@@ -650,21 +647,10 @@ function FieldDefinitionEditor({
       <VariablePrefixControls field={definition} onChange={(patch) => onChange({ ...definition, ...patch })} />
 
       {definition.type === "select" && (
-        <div className="space-y-2">
-          <Label>选项（逗号分隔）</Label>
-          <Input
-            value={(definition.options ?? []).join(", ")}
-            onChange={(event) =>
-              onChange({
-                ...definition,
-                options: event.target.value
-                  .split(",")
-                  .map((item) => item.trim())
-                  .filter(Boolean),
-              })
-            }
-          />
-        </div>
+        <SelectOptionsInput
+          options={definition.options}
+          onChange={(nextOptions) => onChange({ ...definition, options: nextOptions })}
+        />
       )}
 
       {definition.type === "number" && (
@@ -703,7 +689,11 @@ function FieldDefinitionEditor({
         <Input
           value={String(definition.default ?? "")}
           onChange={(event) => onChange({ ...definition, default: event.target.value })}
+          placeholder={definition.type === "image" ? "https://… 或已有图片地址" : undefined}
         />
+        {definition.type === "image" && (
+          <ImageUrlPreview url={String(definition.default ?? "")} frameClassName="h-32" />
+        )}
       </div>
       <div className="space-y-2">
         <Label>提示说明</Label>

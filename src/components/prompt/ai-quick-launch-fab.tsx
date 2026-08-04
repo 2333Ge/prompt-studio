@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { EyeOff, ExternalLink, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAiFabStore, type AiQuickSite } from "@/lib/stores";
@@ -86,6 +86,7 @@ export function AiQuickLaunchFab() {
   const [position, setLocalPosition] = useState<{ left: number; top: number } | null>(null);
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [hiddenForVisit, setHiddenForVisit] = useState(false);
   const [nameInput, setNameInput] = useState("");
   const [urlInput, setUrlInput] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -97,7 +98,13 @@ export function AiQuickLaunchFab() {
   const startPointerRef = useRef({ x: 0, y: 0 });
   const startPositionRef = useRef({ left: 0, top: 0 });
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const fabButtonRef = useRef<HTMLButtonElement | null>(null);
   const positionRef = useRef(position);
+  const dragListenersRef = useRef<{
+    move: (event: PointerEvent) => void;
+    up: (event: PointerEvent) => void;
+    cancel: (event: PointerEvent) => void;
+  } | null>(null);
   positionRef.current = position;
 
   useEffect(() => {
@@ -162,49 +169,86 @@ export function AiQuickLaunchFab() {
     showFeedback("已添加网址");
   };
 
+  const handleHideForVisit = () => {
+    setOpen(false);
+    setAdding(false);
+    setHiddenForVisit(true);
+  };
+
+  const detachDragListeners = useCallback(() => {
+    const listeners = dragListenersRef.current;
+    if (!listeners) return;
+    document.removeEventListener("pointermove", listeners.move);
+    document.removeEventListener("pointerup", listeners.up);
+    document.removeEventListener("pointercancel", listeners.cancel);
+    dragListenersRef.current = null;
+  }, []);
+
+  const endDrag = useCallback(
+    (event: PointerEvent) => {
+      if (pointerIdRef.current !== event.pointerId) return;
+      draggingRef.current = false;
+      pointerIdRef.current = null;
+      detachDragListeners();
+
+      const button = fabButtonRef.current;
+      if (button) {
+        try {
+          button.releasePointerCapture(event.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (didDragRef.current) {
+        const current = positionRef.current;
+        if (!current) return;
+        const next = clampPosition(current.left, current.top);
+        setLocalPosition(next);
+        setPosition(next);
+        return;
+      }
+      setOpen((value) => !value);
+    },
+    [detachDragListeners, setPosition],
+  );
+
+  useEffect(() => () => detachDragListeners(), [detachDragListeners]);
+
   const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
-    event.preventDefault();
     if (!position) return;
+    event.preventDefault();
+    event.stopPropagation();
     draggingRef.current = true;
     didDragRef.current = false;
     pointerIdRef.current = event.pointerId;
     startPointerRef.current = { x: event.clientX, y: event.clientY };
     startPositionRef.current = position;
     event.currentTarget.setPointerCapture(event.pointerId);
+
+    detachDragListeners();
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (!draggingRef.current || pointerIdRef.current !== moveEvent.pointerId) return;
+      moveEvent.preventDefault();
+      const dx = moveEvent.clientX - startPointerRef.current.x;
+      const dy = moveEvent.clientY - startPointerRef.current.y;
+      if (!didDragRef.current && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      didDragRef.current = true;
+      setOpen(false);
+      setLocalPosition(
+        clampPosition(startPositionRef.current.left + dx, startPositionRef.current.top + dy),
+      );
+    };
+    const onPointerUp = (upEvent: PointerEvent) => endDrag(upEvent);
+    const onPointerCancel = (cancelEvent: PointerEvent) => endDrag(cancelEvent);
+    dragListenersRef.current = { move: onPointerMove, up: onPointerUp, cancel: onPointerCancel };
+    document.addEventListener("pointermove", onPointerMove, { passive: false });
+    document.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("pointercancel", onPointerCancel);
   };
 
-  const onPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (!draggingRef.current || pointerIdRef.current !== event.pointerId) return;
-    const dx = event.clientX - startPointerRef.current.x;
-    const dy = event.clientY - startPointerRef.current.y;
-    if (!didDragRef.current && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-    didDragRef.current = true;
-    setOpen(false);
-    setLocalPosition(clampPosition(startPositionRef.current.left + dx, startPositionRef.current.top + dy));
-  };
-
-  const onPointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (pointerIdRef.current !== event.pointerId) return;
-    draggingRef.current = false;
-    pointerIdRef.current = null;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // ignore
-    }
-    if (didDragRef.current) {
-      const current = positionRef.current;
-      if (!current) return;
-      const next = clampPosition(current.left, current.top);
-      setLocalPosition(next);
-      setPosition(next);
-      return;
-    }
-    setOpen((value) => !value);
-  };
-
-  if (!position) return null;
+  if (hiddenForVisit || !position) return null;
 
   const menuAbove = position.top > window.innerHeight / 2;
 
@@ -235,7 +279,7 @@ export function AiQuickLaunchFab() {
           <div className="flex items-center justify-between border-b border-sky-500/20 bg-sky-500/10 px-3 py-2">
             <div>
               <p className="text-xs font-medium text-sky-800 dark:text-sky-300">AI 快捷入口</p>
-              <p className="text-[10px] text-muted-foreground">点击以小窗打开</p>
+              <p className="text-[10px] text-muted-foreground">点击以小窗打开 · 可拖动调整位置</p>
             </div>
             <button
               type="button"
@@ -336,31 +380,43 @@ export function AiQuickLaunchFab() {
                 </div>
               </div>
             ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-8 w-full justify-start gap-2 text-xs"
-                onClick={() => setAdding(true)}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                添加网址
-              </Button>
+              <div className="space-y-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-full justify-start gap-2 text-xs"
+                  onClick={() => setAdding(true)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加网址
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-full justify-start gap-2 text-xs text-muted-foreground"
+                  onClick={handleHideForVisit}
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                  本次访问隐藏
+                </Button>
+              </div>
             )}
           </div>
         </div>
       )}
 
       <button
+        ref={fabButtonRef}
         type="button"
         aria-label="AI 快捷入口"
-        className="flex h-9 w-9 cursor-grab items-center justify-center rounded-full border border-sky-500/50 bg-sky-500/15 text-sky-700 shadow-md backdrop-blur-sm transition-transform hover:scale-105 active:cursor-grabbing dark:text-sky-300"
+        className="flex h-9 w-9 touch-none cursor-grab items-center justify-center rounded-full border border-sky-500/50 bg-sky-500/15 text-sky-700 shadow-md backdrop-blur-sm transition-transform hover:scale-105 active:cursor-grabbing dark:text-sky-300"
+        style={{ touchAction: "none", WebkitUserSelect: "none", userSelect: "none" }}
         onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onContextMenu={(event) => event.preventDefault()}
       >
-        <Sparkles className="h-4 w-4" />
+        <Sparkles className="h-4 w-4 pointer-events-none" />
       </button>
     </div>
   );

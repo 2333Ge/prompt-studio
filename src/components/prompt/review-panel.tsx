@@ -5,6 +5,8 @@ import { ChevronDown, ClipboardCopy, Loader2, ScanSearch } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { getEnvApiKey, resolveTextModel } from "@/lib/siliconflow/models";
 import { reviewPrompt } from "@/lib/review";
 import { useSettingsStore } from "@/lib/stores";
@@ -18,6 +20,7 @@ export function ReviewPanel({ content }: ReviewPanelProps) {
   const storedApiKey = useSettingsStore((state) => state.siliconflowApiKey);
   const textModel = useSettingsStore((state) => state.siliconflowTextModel);
   const apiKey = storedApiKey || getEnvApiKey();
+  const [notes, setNotes] = useState("");
   const [reasoning, setReasoning] = useState("");
   const [report, setReport] = useState("");
   const [optimized, setOptimized] = useState("");
@@ -39,6 +42,7 @@ export function ReviewPanel({ content }: ReviewPanelProps) {
       const result = await reviewPrompt(content, {
         apiKey,
         model: resolveTextModel(textModel),
+        notes,
         onDelta: (update) => {
           setReasoning(update.reasoning);
           setReport(update.report);
@@ -88,6 +92,18 @@ export function ReviewPanel({ content }: ReviewPanelProps) {
           <p className="text-sm text-muted-foreground">
             评估当前 Prompt 的质量与可优化点，并生成改写稿。结果仅用于阅读辅助，不会写入编辑器、数据库或版本历史。
           </p>
+
+          <div className="space-y-2">
+            <Label htmlFor="review-notes">审查备注</Label>
+            <Textarea
+              id="review-notes"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              disabled={loading}
+              rows={3}
+              placeholder="例如：目标受众、使用场景、已知问题、希望重点检查的方面…"
+            />
+          </div>
 
           <Button disabled={loading || !content} onClick={() => void handleReview()}>
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanSearch className="h-4 w-4" />}

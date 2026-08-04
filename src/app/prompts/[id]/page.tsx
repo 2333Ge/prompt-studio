@@ -77,8 +77,8 @@ export default function PromptEditorPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] flex-col">
-      <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2">
+    <div className="flex flex-col lg:h-[calc(100dvh-3.5rem)]">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2">
         <div className="flex items-center gap-1">
           <Button
             type="button"
@@ -129,12 +129,12 @@ export default function PromptEditorPage() {
       <div
         ref={containerRef}
         className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row",
+          "flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row lg:overflow-hidden",
           isResizing && "select-none",
         )}
       >
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+        <div className="flex min-h-[45dvh] flex-col lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-hidden">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
             <CategorySelect
               categories={editor.categories}
               categoryId={editor.categoryId}
@@ -190,7 +190,7 @@ export default function PromptEditorPage() {
             />
           </div>
 
-          <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className="relative min-h-[40dvh] flex-1 overflow-hidden lg:min-h-0">
             <div className="absolute inset-0">
               <MonacoEditor
                 key={`${prompt.id}-${editor.editorKey}`}
@@ -211,13 +211,13 @@ export default function PromptEditorPage() {
         <PanelResizer onMouseDown={onResizeStart} isResizing={isResizing} />
 
         <aside
-          className="flex min-h-0 w-full flex-1 flex-col overflow-hidden border-t p-4 lg:flex-none lg:w-[var(--sidebar-width)] lg:shrink-0 lg:border-t-0"
+          className="flex w-full flex-col border-t p-4 lg:min-h-0 lg:w-[var(--sidebar-width)] lg:shrink-0 lg:flex-none lg:overflow-hidden lg:border-t-0"
           style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
         >
           <Tabs
             value={editorPanelTab}
             onValueChange={(value) => setEditorPanelTab(value as typeof editorPanelTab)}
-            className="flex min-h-0 flex-1 flex-col"
+            className="flex flex-col lg:min-h-0 lg:flex-1"
           >
             <TabsList className="grid w-full shrink-0 grid-cols-6">
               <TabsTrigger value="variables">变量</TabsTrigger>
@@ -230,7 +230,7 @@ export default function PromptEditorPage() {
             <TabsContent
               value="variables"
               forceMount
-              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+              className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
             >
               <VariableFormPanel
                 prompt={prompt}
@@ -241,7 +241,7 @@ export default function PromptEditorPage() {
             <TabsContent
               value="schema"
               forceMount
-              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+              className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
             >
               <SchemaEditorPanel
                 variableKey={editor.variableKey}
@@ -253,7 +253,7 @@ export default function PromptEditorPage() {
             <TabsContent
               value="versions"
               forceMount
-              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+              className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
             >
               <VersionPanel
                 promptId={prompt.id}
@@ -264,21 +264,21 @@ export default function PromptEditorPage() {
             <TabsContent
               value="results"
               forceMount
-              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+              className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
             >
               <ResultPanel promptId={prompt.id} />
             </TabsContent>
             <TabsContent
               value="translation"
               forceMount
-              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+              className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
             >
               <TranslationPanel content={editor.filledContent || editor.content} />
             </TabsContent>
             <TabsContent
               value="review"
               forceMount
-              className="mt-4 min-h-0 flex-1 overflow-auto data-[state=inactive]:hidden"
+              className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
             >
               <ReviewPanel content={editor.filledContent || editor.content} />
             </TabsContent>

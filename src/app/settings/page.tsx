@@ -17,6 +17,7 @@ import { importExportRepository } from "@/lib/repositories/dexie-repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
+import { toast } from "sonner";
 
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -34,7 +35,6 @@ export default function SettingsPage() {
   const displayApiKey = siliconflowApiKey || envApiKey;
   const keyFromEnv = Boolean(envApiKey) && displayApiKey === envApiKey;
   const [importStrategy, setImportStrategy] = useState<ImportConflictStrategy>("skip");
-  const [message, setMessage] = useState("");
 
   const handleExport = async () => {
     const bundle = await importExportRepository.exportAll(privacyModeEnabled);
@@ -45,14 +45,14 @@ export default function SettingsPage() {
     anchor.download = `prompt-studio-export-${new Date().toISOString().slice(0, 10)}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
-    setMessage("导出完成");
+    toast.success("导出完成");
   };
 
   const handleImport = async (file: File) => {
     const text = await file.text();
     const bundle = JSON.parse(text) as ExportBundle;
     const result = await importExportRepository.importBundle(bundle, importStrategy);
-    setMessage(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
+    toast.success(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
   };
 
   return (
@@ -61,8 +61,6 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-semibold">Settings</h1>
         <p className="text-sm text-muted-foreground">导入导出、隐私模式与翻译配置</p>
       </div>
-
-      {message && <p className="text-sm text-muted-foreground">{message}</p>}
 
       {privacyModeEnabled ? (
         <Card>
