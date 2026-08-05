@@ -1,36 +1,39 @@
 # Prompt Studio
 
-Local-first prompt management workbench built with Next.js, Dexie (IndexedDB), Monaco Editor, and XRender.
+本地优先的 Prompt 管理工作台，基于 Next.js、Dexie（IndexedDB）、Monaco Editor 与 XRender。
 
-## Features
+## 功能
 
-- Prompt CRUD with categories, flat tags, favorites, ratings, and notes
-- Version history with changelog notes, diff view, and rollback
-- Template variables via `{{variable}}` syntax with JSON Schema-driven forms
-- Prompt result storage per model
-- Privacy mode with hidden toggle (tap logo 10 times)
-- JSON import/export
-- Translation assist via SiliconFlow AI (not persisted)
+- Prompt 增删改查：分类、扁平标签、收藏、评分与备注
+- 版本历史：变更说明、差异对比与回滚
+- 模板变量：`{{variable}}` 语法，配合 JSON Schema 驱动表单
+- 按模型存储 Prompt 结果（文本 + 图片 URL）
+- 可选 Cloudflare R2 上传结果图片
+- 隐私模式：隐藏开关
+- JSON 导入 / 导出
+- 翻译辅助：基于 SiliconFlow AI（不持久化）
 
-## Getting Started
+## 快速开始
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+打开 [http://localhost:3000](http://localhost:3000)。
 
-## Scripts
+可选：将 `.env.example` 复制为 `.env.local`，填入 `R2_*` 配置，即可启用 Cloudflare R2 图片上传。
 
-- `pnpm dev` - start development server
-- `pnpm build` - production build
-- `pnpm lint` - run ESLint
+## 脚本
 
-## Architecture
+- `pnpm dev` - 启动开发服务器
+- `pnpm build` - 生产构建
+- `pnpm lint` - 运行 ESLint
+
+## 架构
 
 ```
 UI (Next.js) -> Zustand -> Repository -> Dexie (IndexedDB)
 ```
 
-See `prompt-studio.md` and `deep-research-report.md` for product and design docs.
+产品与设计文档见 `prompt-studio.md`、`deep-research-report.md`。

@@ -20,7 +20,12 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { usePrompts } from "@/hooks/use-prompts";
-import { categoryRepository, promptRepository, tagRepository } from "@/lib/repositories/dexie-repositories";
+import {
+  categoryRepository,
+  promptRepository,
+  resultRepository,
+  tagRepository,
+} from "@/lib/repositories/dexie-repositories";
 import { usePrivacyStore, useUIStore } from "@/lib/stores";
 import { formatDate } from "@/lib/utils";
 import type { Category, PrivateFilter, Tag } from "@/types";
@@ -35,6 +40,7 @@ export default function PromptsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [searchInput, setSearchInput] = useState(query.search ?? "");
+  const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!privacyModeEnabled && query.privateFilter) {
@@ -48,6 +54,14 @@ export default function PromptsPage() {
       setTags(tagList);
     });
   }, []);
+
+  useEffect(() => {
+    if (prompts.length === 0) {
+      setCoverUrls({});
+      return;
+    }
+    void resultRepository.getCoverImageUrls(prompts.map((item) => item.id)).then(setCoverUrls);
+  }, [prompts]);
 
   const selectedTagId = query.tagIds?.[0];
 
@@ -248,48 +262,62 @@ export default function PromptsPage() {
         </Card>
       ) : (
         <div className="grid gap-4">
-          {prompts.map((prompt) => (
-            <Card key={prompt.id}>
-              <CardContent className="flex flex-col gap-4 p-5 md:flex-row md:items-start md:justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <Link href={`/prompts/${prompt.id}`} className="text-lg font-medium hover:underline">
-                      {prompt.title}
-                    </Link>
-                    {prompt.isFavorite && <Star className="h-4 w-4 fill-current text-yellow-500" />}
-                    {prompt.isPrivate && <Badge variant="secondary">隐私</Badge>}
+          {prompts.map((prompt) => {
+            const coverUrl = coverUrls[prompt.id];
+            return (
+              <Card key={prompt.id}>
+                <CardContent className="flex flex-col gap-4 p-5 md:flex-row md:items-start md:justify-between">
+                  <div className="flex min-w-0 flex-1 gap-4">
+                    {coverUrl && (
+                      <Link
+                        href={`/prompts/${prompt.id}`}
+                        className="hidden shrink-0 overflow-hidden rounded-lg border sm:block"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={coverUrl} alt="" className="h-20 w-20 object-cover" />
+                      </Link>
+                    )}
+                    <div className="min-w-0 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Link href={`/prompts/${prompt.id}`} className="text-lg font-medium hover:underline">
+                          {prompt.title}
+                        </Link>
+                        {prompt.isFavorite && <Star className="h-4 w-4 fill-current text-yellow-500" />}
+                        {prompt.isPrivate && <Badge variant="secondary">隐私</Badge>}
+                      </div>
+                      <p className="line-clamp-2 text-sm text-muted-foreground">{prompt.content || "暂无内容"}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {prompt.category && <Badge variant="outline">{prompt.category.name}</Badge>}
+                        {prompt.tags.map((tag) => (
+                          <TagBadge key={tag.id} tag={tag} />
+                        ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        更新于 {formatDate(prompt.updatedAt)}
+                        {prompt.rating > 0 && ` · 评分 ${prompt.rating}`}
+                      </p>
+                    </div>
                   </div>
-                  <p className="line-clamp-2 text-sm text-muted-foreground">{prompt.content || "暂无内容"}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {prompt.category && <Badge variant="outline">{prompt.category.name}</Badge>}
-                    {prompt.tags.map((tag) => (
-                      <TagBadge key={tag.id} tag={tag} />
-                    ))}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    更新于 {formatDate(prompt.updatedAt)}
-                    {prompt.rating > 0 && ` · 评分 ${prompt.rating}`}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <Button variant="outline" asChild>
-                    <Link href={`/prompts/${prompt.id}`}>编辑</Link>
-                  </Button>
-                  <Button variant="outline" size="icon" title="创建副本" onClick={() => void handleDuplicate(prompt.id)}>
-                    <CopyPlus className="h-4 w-4" />
-                  </Button>
-                  <ConfirmPopover
-                    message="确定删除这个 Prompt 吗？"
-                    onConfirm={() => void handleDelete(prompt.id)}
-                  >
-                    <Button variant="ghost" size="icon" aria-label="删除">
-                      <Trash2 className="h-4 w-4" />
+                  <div className="flex gap-2">
+                    <Button variant="outline" asChild>
+                      <Link href={`/prompts/${prompt.id}`}>编辑</Link>
                     </Button>
-                  </ConfirmPopover>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                    <Button variant="outline" size="icon" title="创建副本" onClick={() => void handleDuplicate(prompt.id)}>
+                      <CopyPlus className="h-4 w-4" />
+                    </Button>
+                    <ConfirmPopover
+                      message="确定删除这个 Prompt 吗？"
+                      onConfirm={() => void handleDelete(prompt.id)}
+                    >
+                      <Button variant="ghost" size="icon" aria-label="删除">
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </ConfirmPopover>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>

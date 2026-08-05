@@ -17,6 +17,7 @@ import type {
   VariableSchema,
 } from "@/types";
 import { findGlobalField } from "@/lib/variables/global-field-registry";
+import { extractImageUrls } from "@/lib/storage/media-adapter";
 import type {
   CategoryRepository,
   ImportExportRepository,
@@ -414,6 +415,26 @@ export class DexieResultRepository implements ResultRepository {
 
   async delete(id: string): Promise<void> {
     await getDb().results.delete(id);
+  }
+
+  async getCoverImageUrls(promptIds: string[]): Promise<Record<string, string>> {
+    if (promptIds.length === 0) return {};
+
+    const rows = await getDb().results.where("promptId").anyOf(promptIds).toArray();
+    rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const covers: Record<string, string> = {};
+    for (const row of rows) {
+      if (covers[row.promptId]) continue;
+      const fromField = row.imageUrls?.find((item) => item.trim())?.trim();
+      if (fromField) {
+        covers[row.promptId] = fromField;
+        continue;
+      }
+      const fromContent = extractImageUrls(row.content)[0];
+      if (fromContent) covers[row.promptId] = fromContent;
+    }
+    return covers;
   }
 }
 

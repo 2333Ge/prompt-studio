@@ -26,10 +26,22 @@ export class LocalMediaStorageAdapter implements MediaStorageAdapter {
   }
 }
 
-/** Placeholder for future Cloudflare R2 integration via Next.js API routes. */
+/** Uploads via Next.js API → Cloudflare R2; returns public URL. */
 export class CloudflareR2StorageAdapter implements MediaStorageAdapter {
-  async upload(): Promise<string> {
-    throw new Error("Cloudflare R2 adapter is not configured yet");
+  async upload(file: File): Promise<string> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await fetch("/api/media/upload", {
+      method: "POST",
+      body: formData,
+    });
+
+    const payload = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+    if (!response.ok || !payload?.url) {
+      throw new Error(payload?.error || `Upload failed (${response.status})`);
+    }
+    return payload.url;
   }
 
   async list(): Promise<MediaItem[]> {
@@ -37,10 +49,44 @@ export class CloudflareR2StorageAdapter implements MediaStorageAdapter {
   }
 }
 
-export const mediaStorageAdapter: MediaStorageAdapter = new LocalMediaStorageAdapter();
+export const mediaStorageAdapter: MediaStorageAdapter = new CloudflareR2StorageAdapter();
+
+export async function fetchMediaUploadConfigured(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/media/status");
+    if (!response.ok) return false;
+    const payload = (await response.json()) as { configured?: boolean };
+    return Boolean(payload.configured);
+  } catch {
+    return false;
+  }
+}
 
 export const IMAGE_URL_PATTERN = /https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|avif)(?:\?[^\s"'<>]*)?/gi;
 
 export function extractImageUrls(text: string): string[] {
   return Array.from(new Set(text.match(IMAGE_URL_PATTERN) ?? []));
+}
+
+export function mergeImageUrls(...lists: Array<string[] | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const raw of list ?? []) {
+      const url = raw.trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
+}
+
+export function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
