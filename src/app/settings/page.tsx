@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Download, ImageIcon, Shield, ShieldOff, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+import { Download, Shield, ShieldOff, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,6 @@ import {
 } from "@/components/ui/select";
 import { importExportRepository } from "@/lib/repositories/dexie-repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
-import { fetchMediaUploadConfigured } from "@/lib/storage/media-adapter";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
 import { toast } from "sonner";
@@ -36,11 +35,6 @@ export default function SettingsPage() {
   const displayApiKey = siliconflowApiKey || envApiKey;
   const keyFromEnv = Boolean(envApiKey) && displayApiKey === envApiKey;
   const [importStrategy, setImportStrategy] = useState<ImportConflictStrategy>("skip");
-  const [r2Configured, setR2Configured] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    void fetchMediaUploadConfigured().then(setR2Configured);
-  }, []);
 
   const handleExport = async () => {
     const bundle = await importExportRepository.exportAll(privacyModeEnabled);
@@ -65,7 +59,7 @@ export default function SettingsPage() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <div>
         <h1 className="text-2xl font-semibold">Settings</h1>
-        <p className="text-sm text-muted-foreground">导入导出、隐私模式、图床与翻译配置</p>
+        <p className="text-sm text-muted-foreground">导入导出、隐私模式与翻译配置</p>
       </div>
 
       {privacyModeEnabled ? (
@@ -149,34 +143,6 @@ export default function SettingsPage() {
               }}
             />
           </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <ImageIcon className="h-4 w-4" />
-            图床（Cloudflare R2）
-          </CardTitle>
-          <CardDescription>
-            用于结果面板「上传图片」。密钥只存在服务端环境变量，不会暴露到浏览器。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <p>
-            状态：{" "}
-            {r2Configured == null
-              ? "检测中…"
-              : r2Configured
-                ? "已配置"
-                : "未配置"}
-          </p>
-          {!r2Configured && r2Configured != null && (
-            <p className="text-muted-foreground">
-              在 `.env.local` 中设置 `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、
-              `R2_BUCKET`、`R2_PUBLIC_BASE_URL` 后重启开发服务。未配置时仍可粘贴图片链接保存。
-            </p>
-          )}
         </CardContent>
       </Card>
 
