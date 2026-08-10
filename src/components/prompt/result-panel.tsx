@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
+import { ZoomableImageGallery } from "@/components/ui/zoomable-image";
 import {
   Select,
   SelectContent,
@@ -57,7 +58,7 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
   }, []);
 
   const modelOptions = useMemo(
-    () => Array.from(new Set(results.map((item) => item.modelName))),
+    () => Array.from(new Set(results.map((item) => item.modelName).filter(Boolean))),
     [results],
   );
 
@@ -97,13 +98,9 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
   };
 
   const handleCreate = async () => {
-    if (!modelName.trim()) {
-      toast.error("请填写模型名称");
-      return;
-    }
     const mergedUrls = mergeImageUrls(imageUrls, extractImageUrls(content));
     if (!content.trim() && mergedUrls.length === 0) {
-      toast.error("请填写结果内容或至少添加一张图片链接");
+      toast.error("文字结果与图片至少填写一项");
       return;
     }
     await resultRepository.create({
@@ -250,7 +247,7 @@ function ResultCard({ result, onDelete }: { result: PromptResult; onDelete: () =
       <CardContent className="space-y-2 p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="font-medium">{result.modelName}</p>
+            <p className="font-medium">{result.modelName || "未命名模型"}</p>
             <p className="text-xs text-muted-foreground">{formatDate(result.createdAt)}</p>
           </div>
           <ConfirmPopover message="确定删除该结果记录吗？" onConfirm={onDelete}>
@@ -261,14 +258,11 @@ function ResultCard({ result, onDelete }: { result: PromptResult; onDelete: () =
         </div>
         {result.note && <p className="text-sm text-muted-foreground">{result.note}</p>}
         {imageUrls.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {imageUrls.map((url) => (
-              <a key={url} href={url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={url} alt="" className="h-24 w-24 object-cover" />
-              </a>
-            ))}
-          </div>
+          <ZoomableImageGallery
+            images={imageUrls}
+            itemClassName="rounded-lg border"
+            imgClassName="h-24 w-24 object-cover"
+          />
         )}
         {result.content.trim() && (
           <pre className="whitespace-pre-wrap rounded-lg border bg-muted/30 p-3 text-sm">{result.content}</pre>

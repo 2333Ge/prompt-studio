@@ -17,7 +17,7 @@ import type {
   VariableSchema,
 } from "@/types";
 import { findGlobalField } from "@/lib/variables/global-field-registry";
-import { extractImageUrls } from "@/lib/storage/media-adapter";
+import { extractImageUrls, mergeImageUrls } from "@/lib/storage/media-adapter";
 import type {
   CategoryRepository,
   ImportExportRepository,
@@ -417,22 +417,18 @@ export class DexieResultRepository implements ResultRepository {
     await getDb().results.delete(id);
   }
 
-  async getCoverImageUrls(promptIds: string[]): Promise<Record<string, string>> {
+  async getCoverImageUrls(promptIds: string[]): Promise<Record<string, string[]>> {
     if (promptIds.length === 0) return {};
 
     const rows = await getDb().results.where("promptId").anyOf(promptIds).toArray();
     rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-    const covers: Record<string, string> = {};
+    const covers: Record<string, string[]> = {};
     for (const row of rows) {
-      if (covers[row.promptId]) continue;
-      const fromField = row.imageUrls?.find((item) => item.trim())?.trim();
-      if (fromField) {
-        covers[row.promptId] = fromField;
-        continue;
-      }
-      const fromContent = extractImageUrls(row.content)[0];
-      if (fromContent) covers[row.promptId] = fromContent;
+      const current = covers[row.promptId] ?? [];
+      if (current.length >= 3) continue;
+      const next = mergeImageUrls(current, row.imageUrls, extractImageUrls(row.content)).slice(0, 3);
+      if (next.length > 0) covers[row.promptId] = next;
     }
     return covers;
   }

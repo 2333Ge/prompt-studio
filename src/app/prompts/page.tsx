@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { FanImagePreview } from "@/components/ui/fan-image-preview";
 import { usePrompts } from "@/hooks/use-prompts";
 import {
   categoryRepository,
@@ -40,7 +41,7 @@ export default function PromptsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [searchInput, setSearchInput] = useState(query.search ?? "");
-  const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
+  const [coverUrls, setCoverUrls] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
     if (!privacyModeEnabled && query.privateFilter) {
@@ -263,19 +264,16 @@ export default function PromptsPage() {
       ) : (
         <div className="grid gap-4">
           {prompts.map((prompt) => {
-            const coverUrl = coverUrls[prompt.id];
+            const covers = coverUrls[prompt.id];
             return (
               <Card key={prompt.id}>
                 <CardContent className="flex flex-col gap-4 p-5 md:flex-row md:items-start md:justify-between">
                   <div className="flex min-w-0 flex-1 gap-4">
-                    {coverUrl && (
-                      <Link
-                        href={`/prompts/${prompt.id}`}
-                        className="hidden shrink-0 overflow-hidden rounded-lg border sm:block"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={coverUrl} alt="" className="h-20 w-20 object-cover" />
-                      </Link>
+                    {covers && covers.length > 0 && (
+                      <FanImagePreview
+                        urls={covers}
+                        className="hidden h-20 w-20 shrink-0 self-start sm:block"
+                      />
                     )}
                     <div className="min-w-0 space-y-2">
                       <div className="flex items-center gap-2">

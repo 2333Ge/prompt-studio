@@ -51,8 +51,8 @@ export interface ResultRepository {
   getByPromptId(promptId: string): Promise<PromptResult[]>;
   create(input: Omit<PromptResult, "id" | "createdAt">): Promise<PromptResult>;
   delete(id: string): Promise<void>;
-  /** Latest result with images → first image URL, per prompt. */
-  getCoverImageUrls(promptIds: string[]): Promise<Record<string, string>>;
+  /** Recent results' image URLs (newest first, capped), per prompt. */
+  getCoverImageUrls(promptIds: string[]): Promise<Record<string, string[]>>;
 }
 
 export interface SchemaRepository {
