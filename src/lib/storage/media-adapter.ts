@@ -1,3 +1,5 @@
+import { isSiteAccessRequiredResponse } from "@/lib/auth/client";
+
 export interface MediaItem {
   id: string;
   url: string;
@@ -34,10 +36,18 @@ export class CloudflareR2StorageAdapter implements MediaStorageAdapter {
 
     const response = await fetch("/api/media/upload", {
       method: "POST",
+      credentials: "same-origin",
       body: formData,
     });
 
-    const payload = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+    const payload = (await response.json().catch(() => null)) as {
+      url?: string;
+      error?: string;
+      code?: string;
+    } | null;
+    if (isSiteAccessRequiredResponse(response, payload)) {
+      throw new Error("需要先在设置页解锁站点接口访问");
+    }
     if (!response.ok || !payload?.url) {
       throw new Error(payload?.error || `Upload failed (${response.status})`);
     }
@@ -49,11 +59,12 @@ export class CloudflareR2StorageAdapter implements MediaStorageAdapter {
   }
 }
 
+
 export const mediaStorageAdapter: MediaStorageAdapter = new CloudflareR2StorageAdapter();
 
 export async function fetchMediaUploadConfigured(): Promise<boolean> {
   try {
-    const response = await fetch("/api/media/status");
+    const response = await fetch("/api/media/status", { credentials: "same-origin" });
     if (!response.ok) return false;
     const payload = (await response.json()) as { configured?: boolean };
     return Boolean(payload.configured);

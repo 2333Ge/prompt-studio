@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withSiteAccess } from "@/lib/auth/server";
 import { isR2Configured, uploadFileToR2 } from "@/lib/storage/r2-server";
 
 export const runtime = "nodejs";
@@ -12,7 +13,7 @@ const ALLOWED_TYPES = new Set([
   "image/avif",
 ]);
 
-export async function POST(request: Request) {
+export const POST = withSiteAccess(async (request: Request) => {
   if (!isR2Configured()) {
     return NextResponse.json({ error: "Cloudflare R2 is not configured" }, { status: 503 });
   }
@@ -44,4 +45,4 @@ export async function POST(request: Request) {
     const message = error instanceof Error ? error.message : "Upload failed";
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

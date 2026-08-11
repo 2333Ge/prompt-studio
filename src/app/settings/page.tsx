@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Download, Shield, ShieldOff, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, KeyRound, Lock, Shield, ShieldOff, Unlock, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  fetchSiteAccessStatus,
+  lockSiteAccess,
+  unlockSiteAccess,
+  type SiteAccessStatus,
+} from "@/lib/auth";
 import { importExportRepository } from "@/lib/repositories/dexie-repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
@@ -35,6 +41,48 @@ export default function SettingsPage() {
   const displayApiKey = siliconflowApiKey || envApiKey;
   const keyFromEnv = Boolean(envApiKey) && displayApiKey === envApiKey;
   const [importStrategy, setImportStrategy] = useState<ImportConflictStrategy>("skip");
+  const [siteAccess, setSiteAccess] = useState<SiteAccessStatus | null>(null);
+  const [sitePassword, setSitePassword] = useState("");
+  const [siteAccessBusy, setSiteAccessBusy] = useState(false);
+
+  const refreshSiteAccess = async () => {
+    setSiteAccess(await fetchSiteAccessStatus());
+  };
+
+  useEffect(() => {
+    void refreshSiteAccess();
+  }, []);
+
+  const handleUnlockSiteAccess = async () => {
+    if (!sitePassword.trim()) {
+      toast.error("请输入站点访问密码");
+      return;
+    }
+    setSiteAccessBusy(true);
+    try {
+      await unlockSiteAccess(sitePassword.trim());
+      setSitePassword("");
+      await refreshSiteAccess();
+      toast.success("接口已解锁");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "解锁失败");
+    } finally {
+      setSiteAccessBusy(false);
+    }
+  };
+
+  const handleLockSiteAccess = async () => {
+    setSiteAccessBusy(true);
+    try {
+      await lockSiteAccess();
+      await refreshSiteAccess();
+      toast.success("接口已锁定");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "锁定失败");
+    } finally {
+      setSiteAccessBusy(false);
+    }
+  };
 
   const handleExport = async () => {
     const bundle = await importExportRepository.exportAll(privacyModeEnabled);
@@ -100,6 +148,52 @@ export default function SettingsPage() {
               <Shield className="h-4 w-4" />
               开启隐私模式
             </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {siteAccess?.protectionEnabled && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">站点接口访问</CardTitle>
+            <CardDescription>
+              页面可公开访问；上传等服务端接口需先解锁。密码由环境变量 SITE_ACCESS_PASSWORD 配置。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              当前状态：{siteAccess.unlocked ? "已解锁" : "未解锁"}
+            </p>
+            {siteAccess.unlocked ? (
+              <Button variant="outline" disabled={siteAccessBusy} onClick={() => void handleLockSiteAccess()}>
+                <Lock className="h-4 w-4" />
+                锁定接口
+              </Button>
+            ) : (
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-55 flex-1 space-y-2">
+                  <Label htmlFor="site-access-password">访问密码</Label>
+                  <Input
+                    id="site-access-password"
+                    type="password"
+                    value={sitePassword}
+                    onChange={(event) => setSitePassword(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void handleUnlockSiteAccess();
+                    }}
+                    placeholder="SITE_ACCESS_PASSWORD"
+                  />
+                </div>
+                <Button disabled={siteAccessBusy} onClick={() => void handleUnlockSiteAccess()}>
+                  <Unlock className="h-4 w-4" />
+                  解锁
+                </Button>
+              </div>
+            )}
+            <p className="flex items-start gap-2 text-xs text-muted-foreground">
+              <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              解锁后写入本机 HttpOnly Cookie（约 30 天），不会把密码存到浏览器本地存储。
+            </p>
           </CardContent>
         </Card>
       )}
