@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, KeyRound, Lock, Shield, ShieldOff, Unlock, Upload } from "lucide-react";
+import {
+  CloudDownload,
+  CloudUpload,
+  Download,
+  KeyRound,
+  Lock,
+  Shield,
+  ShieldOff,
+  Unlock,
+  Upload,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,6 +32,7 @@ import {
 import { importExportRepository } from "@/lib/repositories/dexie-repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
+import { fetchSyncStatus, pullSyncBundle, pushSyncBundle, type SyncStatus } from "@/lib/sync/client";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
 import { toast } from "sonner";
 
@@ -44,14 +55,36 @@ export default function SettingsPage() {
   const [siteAccess, setSiteAccess] = useState<SiteAccessStatus | null>(null);
   const [sitePassword, setSitePassword] = useState("");
   const [siteAccessBusy, setSiteAccessBusy] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
 
   const refreshSiteAccess = async () => {
     setSiteAccess(await fetchSiteAccessStatus());
   };
 
+  const refreshSyncStatus = async () => {
+    try {
+      setSyncStatus(await fetchSyncStatus());
+    } catch (error) {
+      if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
+        setSyncStatus(null);
+        return;
+      }
+      setSyncStatus({ configured: false, updatedAt: null });
+    }
+  };
+
   useEffect(() => {
     void refreshSiteAccess();
   }, []);
+
+  useEffect(() => {
+    if (siteAccess && (!siteAccess.protectionEnabled || siteAccess.unlocked)) {
+      void refreshSyncStatus();
+    } else {
+      setSyncStatus(null);
+    }
+  }, [siteAccess]);
 
   const handleUnlockSiteAccess = async () => {
     if (!sitePassword.trim()) {
@@ -103,11 +136,47 @@ export default function SettingsPage() {
     toast.success(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
   };
 
+  const handlePushSync = async () => {
+    setSyncBusy(true);
+    try {
+      const bundle = await importExportRepository.exportAll(privacyModeEnabled);
+      const result = await pushSyncBundle(bundle);
+      await refreshSyncStatus();
+      toast.success(`已推送到云端（${result.promptCount} 条 Prompt）`);
+    } catch (error) {
+      if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
+        toast.error("请先解锁站点接口访问");
+      } else {
+        toast.error(error instanceof Error ? error.message : "推送失败");
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handlePullSync = async () => {
+    setSyncBusy(true);
+    try {
+      const { bundle } = await pullSyncBundle();
+      const result = await importExportRepository.importBundle(bundle, importStrategy);
+      await refreshSyncStatus();
+      toast.success(`拉取完成：${result.imported} 条写入，${result.skipped} 条跳过`);
+    } catch (error) {
+      if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
+        toast.error("请先解锁站点接口访问");
+      } else {
+        toast.error(error instanceof Error ? error.message : "拉取失败");
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <div>
         <h1 className="text-2xl font-semibold">Settings</h1>
-        <p className="text-sm text-muted-foreground">导入导出、隐私模式与翻译配置</p>
+        <p className="text-sm text-muted-foreground">导入导出、云同步、隐私模式与翻译配置</p>
       </div>
 
       {privacyModeEnabled ? (
@@ -157,7 +226,7 @@ export default function SettingsPage() {
           <CardHeader>
             <CardTitle className="text-base">站点接口访问</CardTitle>
             <CardDescription>
-              页面可公开访问；上传等服务端接口需先解锁。密码由环境变量 SITE_ACCESS_PASSWORD 配置。
+              页面可公开访问；上传与云同步等服务端接口需先解锁。密码由环境变量 SITE_ACCESS_PASSWORD 配置。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -197,6 +266,48 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">跨设备同步</CardTitle>
+          <CardDescription>
+            将本地数据快照推送到 Neon，或从云端拉取合并到本机。需配置 DATABASE_URL；启用站点密码时需先解锁。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {siteAccess?.protectionEnabled && !siteAccess.unlocked ? (
+            <p className="text-sm text-muted-foreground">请先在上方解锁站点接口访问后再同步。</p>
+          ) : syncStatus === null ? (
+            <p className="text-sm text-muted-foreground">正在读取同步状态…</p>
+          ) : !syncStatus.configured ? (
+            <p className="text-sm text-muted-foreground">
+              未配置 DATABASE_URL。在 Vercel Marketplace 安装 Neon Free 后写入环境变量即可启用。
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">
+                云端快照：
+                {syncStatus.updatedAt
+                  ? `${new Date(syncStatus.updatedAt).toLocaleString()} · ${syncStatus.promptCount ?? 0} 条 Prompt`
+                  : "尚无（请先推送）"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                拉取时使用下方「冲突策略」。推送会覆盖云端快照；隐私模式下导出/推送会包含隐私 Prompt。
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={syncBusy} onClick={() => void handlePushSync()}>
+                  <CloudUpload className="h-4 w-4" />
+                  推送到云端
+                </Button>
+                <Button variant="outline" disabled={syncBusy} onClick={() => void handlePullSync()}>
+                  <CloudDownload className="h-4 w-4" />
+                  从云端拉取
+                </Button>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
