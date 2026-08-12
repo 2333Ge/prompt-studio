@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db";
-import { importExportRepository } from "@/lib/repositories/dexie-repositories";
+import { importExportRepository } from "@/lib/repositories";
 import { SEED_BUNDLE } from "./seed-data";
 
 const SEED_FLAG_KEY = "prompt-studio-seed-v1";

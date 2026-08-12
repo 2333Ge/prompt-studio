@@ -7,7 +7,7 @@ import {
   promptRepository,
   tagRepository,
   versionRepository,
-} from "@/lib/repositories/dexie-repositories";
+} from "@/lib/repositories";
 import { usePromptEditorStore } from "@/lib/stores/prompt-editor-store";
 import { useUIStore } from "@/lib/stores";
 import { toast } from "sonner";

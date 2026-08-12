@@ -107,9 +107,13 @@ interface SettingsState {
   siliconflowApiKey: string;
   siliconflowTextModel: string;
   translationTargetLanguage: string;
+  /** When true, app uses cloud+memory; when false (or storage cleared), uses IndexedDB. */
+  cloudDataEnabled: boolean;
   setSiliconflowApiKey: (key: string) => void;
   setSiliconflowTextModel: (model: string) => void;
   setTranslationTargetLanguage: (lang: string) => void;
+  enableCloudData: () => void;
+  disableCloudData: () => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -118,9 +122,12 @@ export const useSettingsStore = create<SettingsState>()(
       siliconflowApiKey: "",
       siliconflowTextModel: DEFAULT_TEXT_MODEL,
       translationTargetLanguage: "zh-CN",
+      cloudDataEnabled: false,
       setSiliconflowApiKey: (key) => set({ siliconflowApiKey: key }),
       setSiliconflowTextModel: (model) => set({ siliconflowTextModel: model }),
       setTranslationTargetLanguage: (lang) => set({ translationTargetLanguage: lang }),
+      enableCloudData: () => set({ cloudDataEnabled: true }),
+      disableCloudData: () => set({ cloudDataEnabled: false }),
     }),
     { name: "prompt-studio-settings" },
   ),

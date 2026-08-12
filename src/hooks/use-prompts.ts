@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { promptRepository } from "@/lib/repositories/dexie-repositories";
+import { promptRepository } from "@/lib/repositories";
 import { usePrivacyStore, useUIStore } from "@/lib/stores";
 import type { PromptWithRelations } from "@/types";
 

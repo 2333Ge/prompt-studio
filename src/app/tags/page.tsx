@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { tagRepository } from "@/lib/repositories/dexie-repositories";
+import { tagRepository } from "@/lib/repositories";
 import { hasTagStyle, tagStyleToCss } from "@/lib/tag-style";
 import { cn } from "@/lib/utils";
 import type { Tag } from "@/types";

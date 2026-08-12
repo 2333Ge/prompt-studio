@@ -30,7 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { schemaRepository } from "@/lib/repositories/dexie-repositories";
+import { schemaRepository } from "@/lib/repositories";
 import { buildVariablePlaceholder } from "@/lib/variables/parser";
 import {
   findCrossTemplateKeyConflicts,

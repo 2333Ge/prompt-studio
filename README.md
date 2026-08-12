@@ -11,7 +11,7 @@
 - 可选 Cloudflare R2 上传结果图片
 - 隐私模式：隐藏开关
 - JSON 导入 / 导出
-- 跨设备同步（可选）：Neon Postgres 云端快照，需站点密码
+- 使用云端数据（可选）：Neon 为唯一数据源；可关闭并回退本地 IndexedDB；需站点密码
 - 翻译辅助：基于 SiliconFlow AI（不持久化）
 
 ## 快速开始
@@ -26,7 +26,7 @@ pnpm dev
 可选：将 `.env.example` 复制为 `.env.local`，按需填入：
 
 - `R2_*`：Cloudflare R2 结果图片上传
-- `DATABASE_URL`：Neon Postgres 跨设备同步（Vercel Marketplace 安装 Neon Free 后写入）
+- `DATABASE_URL`：Neon Postgres（Vercel Marketplace 安装 Neon Free）；Settings 中「使用云端数据」
 - `SITE_ACCESS_PASSWORD`：保护 `/api/media/*` 与 `/api/sync/*`
 
 ## 脚本

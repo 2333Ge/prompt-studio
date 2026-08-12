@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { resultRepository } from "@/lib/repositories/dexie-repositories";
+import { resultRepository } from "@/lib/repositories";
 import {
   extractImageUrls,
   fetchMediaUploadConfigured,

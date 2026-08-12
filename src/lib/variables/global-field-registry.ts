@@ -1,4 +1,4 @@
-import { schemaRepository } from "@/lib/repositories/dexie-repositories";
+import { schemaRepository } from "@/lib/repositories";
 import { createDefaultField } from "@/lib/variables/parser";
 import type { VariableFieldDefinition, VariableSchema } from "@/types";
 

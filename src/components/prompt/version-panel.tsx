@@ -11,7 +11,7 @@ import {
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { IconTipButton } from "@/components/ui/icon-tip-button";
 import { Button } from "@/components/ui/button";
-import { promptRepository, schemaRepository, versionRepository } from "@/lib/repositories/dexie-repositories";
+import { promptRepository, schemaRepository, versionRepository } from "@/lib/repositories";
 import { formatVersionDate } from "@/lib/utils";
 import type { PromptVersion } from "@/types";
 

@@ -22,7 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { schemaRepository } from "@/lib/repositories/dexie-repositories";
+import { schemaRepository } from "@/lib/repositories";
 import {
   findGlobalField,
   LOCAL_FIELD_SCHEMA_ID,

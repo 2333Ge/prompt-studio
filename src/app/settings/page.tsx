@@ -1,19 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  CloudDownload,
-  CloudUpload,
-  Download,
-  KeyRound,
-  Lock,
-  Shield,
-  ShieldOff,
-  Unlock,
-  Upload,
-} from "lucide-react";
+import { Cloud, Download, Lock, Shield, ShieldOff, Unlock, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -29,10 +27,17 @@ import {
   unlockSiteAccess,
   type SiteAccessStatus,
 } from "@/lib/auth";
-import { importExportRepository } from "@/lib/repositories/dexie-repositories";
+import { getDataSourceMode, importExportRepository } from "@/lib/repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
-import { fetchSyncStatus, pullSyncBundle, pushSyncBundle, type SyncStatus } from "@/lib/sync/client";
+import { activateCloudMode, deactivateCloudModeToLocal } from "@/lib/sync/cloud-runtime";
+import { fetchSyncStatus, pullSyncBundle, type SyncStatus } from "@/lib/sync/client";
+import {
+  bundleHasData,
+  emptyExportBundle,
+  resolveBootstrapBundle,
+  type CloudBootstrapChoice,
+} from "@/lib/sync/merge-bundle";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
 import { toast } from "sonner";
 
@@ -45,8 +50,11 @@ export default function SettingsPage() {
   const {
     siliconflowApiKey,
     siliconflowTextModel,
+    cloudDataEnabled,
     setSiliconflowApiKey,
     setSiliconflowTextModel,
+    enableCloudData,
+    disableCloudData,
   } = useSettingsStore();
   const envApiKey = getEnvApiKey();
   const displayApiKey = siliconflowApiKey || envApiKey;
@@ -56,7 +64,10 @@ export default function SettingsPage() {
   const [sitePassword, setSitePassword] = useState("");
   const [siteAccessBusy, setSiteAccessBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [syncBusy, setSyncBusy] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [conflictOpen, setConflictOpen] = useState(false);
+  const [pendingLocal, setPendingLocal] = useState<ExportBundle | null>(null);
+  const [pendingRemote, setPendingRemote] = useState<ExportBundle | null>(null);
 
   const refreshSiteAccess = async () => {
     setSiteAccess(await fetchSiteAccessStatus());
@@ -136,47 +147,97 @@ export default function SettingsPage() {
     toast.success(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
   };
 
-  const handlePushSync = async () => {
-    setSyncBusy(true);
+  const finishEnableCloud = async (bundle: ExportBundle) => {
+    await activateCloudMode(bundle);
+    enableCloudData();
+    toast.success("已启用云端数据");
+    window.location.reload();
+  };
+
+  const handleEnableCloud = async () => {
+    if (siteAccess?.protectionEnabled && !siteAccess.unlocked) {
+      toast.error("请先解锁站点接口，以确认是你本人");
+      return;
+    }
+    if (!syncStatus?.configured) {
+      toast.error("未配置 DATABASE_URL");
+      return;
+    }
+
+    setCloudBusy(true);
     try {
-      const bundle = await importExportRepository.exportAll(privacyModeEnabled);
-      const result = await pushSyncBundle(bundle);
-      await refreshSyncStatus();
-      toast.success(`已推送到云端（${result.promptCount} 条 Prompt）`);
-    } catch (error) {
-      if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
-        toast.error("请先解锁站点接口访问");
-      } else {
-        toast.error(error instanceof Error ? error.message : "推送失败");
+      const local = await importExportRepository.exportAll(true);
+
+      let remote: ExportBundle | null = null;
+      try {
+        remote = (await pullSyncBundle()).bundle;
+      } catch (error) {
+        if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
+          toast.error("请先解锁站点接口访问");
+          return;
+        }
+        if (!(error instanceof Error && error.message.includes("还没有快照"))) {
+          throw error;
+        }
       }
+
+      const localHas = bundleHasData(local);
+      const remoteHas = remote ? bundleHasData(remote) : false;
+
+      if (localHas && remoteHas) {
+        setPendingLocal(local);
+        setPendingRemote(remote);
+        setConflictOpen(true);
+        return;
+      }
+
+      const choice: CloudBootstrapChoice = remoteHas ? "ignore_local" : "sync_local";
+      const bundle = resolveBootstrapBundle(local, remote, choice);
+      await finishEnableCloud(bundleHasData(bundle) ? bundle : emptyExportBundle());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "启用失败");
     } finally {
-      setSyncBusy(false);
+      setCloudBusy(false);
     }
   };
 
-  const handlePullSync = async () => {
-    setSyncBusy(true);
+  const handleConflictChoice = async (choice: CloudBootstrapChoice) => {
+    if (!pendingLocal) return;
+    setCloudBusy(true);
     try {
-      const { bundle } = await pullSyncBundle();
-      const result = await importExportRepository.importBundle(bundle, importStrategy);
-      await refreshSyncStatus();
-      toast.success(`拉取完成：${result.imported} 条写入，${result.skipped} 条跳过`);
+      const bundle = resolveBootstrapBundle(pendingLocal, pendingRemote, choice);
+      setConflictOpen(false);
+      await finishEnableCloud(bundle);
     } catch (error) {
-      if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
-        toast.error("请先解锁站点接口访问");
-      } else {
-        toast.error(error instanceof Error ? error.message : "拉取失败");
-      }
-    } finally {
-      setSyncBusy(false);
+      toast.error(error instanceof Error ? error.message : "启用失败");
+      setCloudBusy(false);
     }
   };
+
+  const handleDisableCloud = async () => {
+    setCloudBusy(true);
+    try {
+      if (getDataSourceMode() === "cloud") {
+        await deactivateCloudModeToLocal();
+      }
+      disableCloudData();
+      toast.success("已关闭云端数据，改用本地数据库");
+      window.location.reload();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "关闭失败");
+      setCloudBusy(false);
+    }
+  };
+
+  const cloudActive = cloudDataEnabled || getDataSourceMode() === "cloud";
+  const showCloudCard =
+    siteAccess !== null && (!siteAccess.protectionEnabled || siteAccess.unlocked);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <div>
         <h1 className="text-2xl font-semibold">Settings</h1>
-        <p className="text-sm text-muted-foreground">导入导出、云同步、隐私模式与翻译配置</p>
+        <p className="text-sm text-muted-foreground">导入导出、隐私与翻译</p>
       </div>
 
       {privacyModeEnabled ? (
@@ -186,13 +247,9 @@ export default function SettingsPage() {
               <Shield className="h-4 w-4" />
               隐私模式
             </CardTitle>
-            <CardDescription>隐私模式已开启，可查看和管理标记为隐私的 Prompt。</CardDescription>
+            <CardDescription>已开启</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-              <p>在 Prompts 页面可使用「隐私筛选」快速定位隐私内容。</p>
-              <p className="mt-1">导出 JSON 时会包含隐私 Prompt；关闭隐私模式后导出将自动排除隐私内容。</p>
-            </div>
+          <CardContent>
             <Button variant="outline" onClick={disablePrivacyMode}>
               <ShieldOff className="h-4 w-4" />
               关闭隐私模式
@@ -206,11 +263,7 @@ export default function SettingsPage() {
               <Shield className="h-4 w-4" />
               隐私模式
             </CardTitle>
-            <CardDescription>
-              {passwordHash
-                ? "隐私模式当前已关闭"
-                : "隐私模式尚未初始化"}
-            </CardDescription>
+            <CardDescription>{passwordHash ? "已关闭" : "尚未设置密码"}</CardDescription>
           </CardHeader>
           <CardContent>
             <Button variant="outline" onClick={openPasswordDialog}>
@@ -225,9 +278,7 @@ export default function SettingsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">站点接口访问</CardTitle>
-            <CardDescription>
-              页面可公开访问；上传与云同步等服务端接口需先解锁。密码由环境变量 SITE_ACCESS_PASSWORD 配置。
-            </CardDescription>
+            <CardDescription>解锁后可使用上传与云端等接口</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
@@ -250,7 +301,7 @@ export default function SettingsPage() {
                     onKeyDown={(event) => {
                       if (event.key === "Enter") void handleUnlockSiteAccess();
                     }}
-                    placeholder="SITE_ACCESS_PASSWORD"
+                    placeholder="访问密码"
                   />
                 </div>
                 <Button disabled={siteAccessBusy} onClick={() => void handleUnlockSiteAccess()}>
@@ -259,60 +310,86 @@ export default function SettingsPage() {
                 </Button>
               </div>
             )}
-            <p className="flex items-start gap-2 text-xs text-muted-foreground">
-              <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              解锁后写入本机 HttpOnly Cookie（约 30 天），不会把密码存到浏览器本地存储。
-            </p>
           </CardContent>
         </Card>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">跨设备同步</CardTitle>
-          <CardDescription>
-            将本地数据快照推送到 Neon，或从云端拉取合并到本机。需配置 DATABASE_URL；启用站点密码时需先解锁。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {siteAccess?.protectionEnabled && !siteAccess.unlocked ? (
-            <p className="text-sm text-muted-foreground">请先在上方解锁站点接口访问后再同步。</p>
-          ) : syncStatus === null ? (
-            <p className="text-sm text-muted-foreground">正在读取同步状态…</p>
-          ) : !syncStatus.configured ? (
-            <p className="text-sm text-muted-foreground">
-              未配置 DATABASE_URL。在 Vercel Marketplace 安装 Neon Free 后写入环境变量即可启用。
-            </p>
-          ) : (
-            <>
-              <p className="text-sm text-muted-foreground">
-                云端快照：
-                {syncStatus.updatedAt
-                  ? `${new Date(syncStatus.updatedAt).toLocaleString()} · ${syncStatus.promptCount ?? 0} 条 Prompt`
-                  : "尚无（请先推送）"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                拉取时使用下方「冲突策略」。推送会覆盖云端快照；隐私模式下导出/推送会包含隐私 Prompt。
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button disabled={syncBusy} onClick={() => void handlePushSync()}>
-                  <CloudUpload className="h-4 w-4" />
-                  推送到云端
+      {showCloudCard && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Cloud className="h-4 w-4" />
+              使用云端数据
+            </CardTitle>
+            <CardDescription>开启后读写云端；关闭则回退本地</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {syncStatus === null ? (
+              <p className="text-sm text-muted-foreground">正在读取云端状态…</p>
+            ) : !syncStatus.configured ? (
+              <p className="text-sm text-muted-foreground">未配置 DATABASE_URL</p>
+            ) : cloudActive ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  已启用。云端快照：
+                  {syncStatus.updatedAt
+                    ? `${new Date(syncStatus.updatedAt).toLocaleString()} · ${syncStatus.promptCount ?? 0} 条 Prompt`
+                    : "尚无数据"}
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={cloudBusy}
+                  onClick={() => void handleDisableCloud()}
+                >
+                  关闭云端数据
                 </Button>
-                <Button variant="outline" disabled={syncBusy} onClick={() => void handlePullSync()}>
-                  <CloudDownload className="h-4 w-4" />
-                  从云端拉取
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  云端快照：
+                  {syncStatus.updatedAt
+                    ? `${new Date(syncStatus.updatedAt).toLocaleString()} · ${syncStatus.promptCount ?? 0} 条 Prompt`
+                    : "尚无"}
+                </p>
+                <Button disabled={cloudBusy} onClick={() => void handleEnableCloud()}>
+                  <Cloud className="h-4 w-4" />
+                  启用云端数据
                 </Button>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <Dialog open={conflictOpen} onOpenChange={setConflictOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>本地有未同步数据</DialogTitle>
+            <DialogDescription>
+              本地 {pendingLocal?.prompts.length ?? 0} 条；云端 {pendingRemote?.prompts.length ?? 0}{" "}
+              条。云端保留，选择如何处理本地。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-2 sm:flex-col">
+            <Button
+              disabled={cloudBusy}
+              variant="outline"
+              onClick={() => void handleConflictChoice("ignore_local")}
+            >
+              忽略本地
+            </Button>
+            <Button disabled={cloudBusy} onClick={() => void handleConflictChoice("sync_local")}>
+              把本地推上云端
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Card>
         <CardHeader>
           <CardTitle className="text-base">导入 / 导出</CardTitle>
-          <CardDescription>JSON 格式完整迁移 Prompt、版本、结果、分类和标签。</CardDescription>
+          <CardDescription>JSON 迁移全部数据</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
@@ -354,9 +431,7 @@ export default function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">AI 翻译（硅基流动）</CardTitle>
-          <CardDescription>
-            翻译结果不会保存到 Prompt 或版本历史。目标语言在 Prompt 编辑页的「翻译」面板中配置。
-          </CardDescription>
+          <CardDescription>翻译结果不写入历史；目标语言在编辑页配置</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
@@ -368,11 +443,9 @@ export default function SettingsPage() {
               placeholder="sk-..."
               readOnly={keyFromEnv}
             />
-            <p className="text-xs text-muted-foreground">
-              {keyFromEnv
-                ? "已从环境变量 NEXT_PUBLIC_SILICONFLOW_API_KEY 读取"
-                : "Key 仅保存在本地浏览器，不会上传到服务器。"}
-            </p>
+            {keyFromEnv && (
+              <p className="text-xs text-muted-foreground">已从环境变量读取</p>
+            )}
           </div>
           <div className="space-y-2">
             <Label>翻译模型</Label>

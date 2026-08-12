@@ -10,7 +10,7 @@ import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { tagRepository } from "@/lib/repositories/dexie-repositories";
+import { tagRepository } from "@/lib/repositories";
 import { normalizeHexColor, sanitizeTagStyle } from "@/lib/tag-style";
 import type { Tag, TagStyle } from "@/types";
 

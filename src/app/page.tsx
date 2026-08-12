@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { TagBadge } from "@/components/tag/tag-badge";
 import { usePrompts } from "@/hooks/use-prompts";
-import { promptRepository } from "@/lib/repositories/dexie-repositories";
+import { promptRepository } from "@/lib/repositories";
 import { formatDate } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 

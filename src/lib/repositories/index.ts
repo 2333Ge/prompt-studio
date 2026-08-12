@@ -6,5 +6,8 @@ export {
   resultRepository,
   schemaRepository,
   importExportRepository,
-} from "./dexie-repositories";
+  getDataSourceMode,
+  setDataSourceMode,
+} from "./active";
+export type { DataSourceMode } from "./active";
 export type * from "./interfaces";

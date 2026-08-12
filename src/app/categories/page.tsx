@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { categoryRepository } from "@/lib/repositories/dexie-repositories";
+import { categoryRepository } from "@/lib/repositories";
 import type { Category } from "@/types";
 
 export default function CategoriesPage() {

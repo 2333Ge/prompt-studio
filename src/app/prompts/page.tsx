@@ -26,7 +26,7 @@ import {
   promptRepository,
   resultRepository,
   tagRepository,
-} from "@/lib/repositories/dexie-repositories";
+} from "@/lib/repositories";
 import { usePrivacyStore, useUIStore } from "@/lib/stores";
 import { formatDate } from "@/lib/utils";
 import type { Category, PrivateFilter, Tag } from "@/types";

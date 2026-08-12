@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { schemaRepository } from "@/lib/repositories/dexie-repositories";
+import { schemaRepository } from "@/lib/repositories";
 import { buildVariablePlaceholder } from "@/lib/variables/parser";
 import type { VariableFieldDefinition, VariableSchema } from "@/types";
 

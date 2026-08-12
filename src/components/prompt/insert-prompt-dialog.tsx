@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { promptRepository } from "@/lib/repositories/dexie-repositories";
+import { promptRepository } from "@/lib/repositories";
 import { usePrivacyStore } from "@/lib/stores";
 import type { PromptWithRelations } from "@/types";
 
