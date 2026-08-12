@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import { promptRepository } from "@/lib/repositories";
 import { usePrivacyStore, useUIStore } from "@/lib/stores";
 import type { PromptWithRelations } from "@/types";
@@ -27,6 +28,10 @@ export function usePrompts() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useCloudDataRefresh(() => {
+    void refresh();
+  });
 
   return { prompts, loading, refresh };
 }

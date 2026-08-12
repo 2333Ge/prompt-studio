@@ -21,6 +21,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { FanImagePreview } from "@/components/ui/fan-image-preview";
 import { usePrompts } from "@/hooks/use-prompts";
+import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import {
   categoryRepository,
   promptRepository,
@@ -55,6 +56,13 @@ export default function PromptsPage() {
       setTags(tagList);
     });
   }, []);
+
+  useCloudDataRefresh(() => {
+    void Promise.all([categoryRepository.getAll(), tagRepository.getAll()]).then(([cats, tagList]) => {
+      setCategories(cats);
+      setTags(tagList);
+    });
+  });
 
   useEffect(() => {
     if (prompts.length === 0) {

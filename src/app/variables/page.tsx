@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import { ArrowRightLeft, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -71,14 +72,18 @@ export default function VariablesPage() {
   const [savingFieldKey, setSavingFieldKey] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const schemaList = await schemaRepository.getTemplates();
     setSchemas(schemaList);
-  };
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
+
+  useCloudDataRefresh(() => {
+    void refresh();
+  });
 
   const filteredSchemas = useMemo(() => {
     const keyword = search.trim().toLowerCase();

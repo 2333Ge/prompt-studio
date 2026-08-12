@@ -1,12 +1,13 @@
 import { flattenTagName } from "@/lib/db/migrate-tags";
 import { sanitizeTagStyle } from "@/lib/tag-style";
-import { generateId } from "@/lib/utils";
 import { extractImageUrls, mergeImageUrls } from "@/lib/storage/media-adapter";
 import {
-  getMemoryTables,
-  memoryToBundle,
-  scheduleMemoryPersist,
-} from "@/lib/sync/memory-store";
+  deleteCollectionItem,
+  getCollectionItem,
+  listCollection,
+  upsertCollectionItem,
+} from "@/lib/sync/client";
+import { generateId } from "@/lib/utils";
 import type {
   Category,
   ExportBundle,
@@ -14,6 +15,7 @@ import type {
   Prompt,
   PromptQueryOptions,
   PromptResult,
+  PromptTag,
   PromptVersion,
   PromptWithRelations,
   Tag,
@@ -31,23 +33,6 @@ import type {
 } from "./interfaces";
 
 const now = () => new Date().toISOString();
-
-function hydratePrompt(prompt: Prompt): PromptWithRelations {
-  const db = getMemoryTables();
-  const category = prompt.categoryId ? db.categories.get(prompt.categoryId) : undefined;
-  const promptTags = [...db.promptTags.values()].filter((item) => item.promptId === prompt.id);
-  const tags = promptTags
-    .map((item) => db.tags.get(item.tagId))
-    .filter(Boolean) as Tag[];
-  const schema = prompt.schemaId ? db.variableSchemas.get(prompt.schemaId) : undefined;
-
-  return {
-    ...prompt,
-    category: category ?? null,
-    tags,
-    schema: schema ?? null,
-  };
-}
 
 function matchesSearch(prompt: PromptWithRelations, search: string): boolean {
   const keyword = search.toLowerCase();
@@ -88,51 +73,90 @@ function sortPrompts(prompts: PromptWithRelations[], options?: PromptQueryOption
   });
 }
 
-function touch() {
-  scheduleMemoryPersist();
+async function hydratePrompt(
+  prompt: Prompt,
+  caches?: {
+    categories?: Map<string, Category>;
+    tags?: Map<string, Tag>;
+    promptTags?: PromptTag[];
+    schemas?: Map<string, VariableSchema>;
+  },
+): Promise<PromptWithRelations> {
+  const [category, promptTags, schema] = await Promise.all([
+    prompt.categoryId
+      ? caches?.categories?.get(prompt.categoryId) ??
+        getCollectionItem<Category>("categories", prompt.categoryId)
+      : Promise.resolve(null),
+    caches?.promptTags
+      ? Promise.resolve(caches.promptTags.filter((item) => item.promptId === prompt.id))
+      : listCollection<PromptTag>("promptTags", { promptId: prompt.id }),
+    prompt.schemaId
+      ? caches?.schemas?.get(prompt.schemaId) ??
+        getCollectionItem<VariableSchema>("variableSchemas", prompt.schemaId)
+      : Promise.resolve(null),
+  ]);
+
+  const tags: Tag[] = [];
+  for (const link of promptTags) {
+    const tag =
+      caches?.tags?.get(link.tagId) ?? (await getCollectionItem<Tag>("tags", link.tagId));
+    if (tag) tags.push(tag);
+  }
+
+  return {
+    ...prompt,
+    category: category ?? null,
+    tags,
+    schema: schema ?? null,
+  };
 }
 
-export class MemoryPromptRepository implements PromptRepository {
+export class HttpPromptRepository implements PromptRepository {
   async getById(id: string, includePrivate = false): Promise<PromptWithRelations | null> {
-    const prompt = getMemoryTables().prompts.get(id);
+    const prompt = await getCollectionItem<Prompt>("prompts", id);
     if (!prompt) return null;
     if (prompt.isPrivate && !includePrivate) return null;
     return hydratePrompt(prompt);
   }
 
   async query(options: PromptQueryOptions = {}): Promise<PromptWithRelations[]> {
-    let prompts = [...getMemoryTables().prompts.values()];
+    const includePrivate = options.includePrivate ? "1" : "0";
+    const [prompts, promptTags, tags, categories, schemas] = await Promise.all([
+      listCollection<Prompt>("prompts", { includePrivate }),
+      listCollection<PromptTag>("promptTags"),
+      listCollection<Tag>("tags"),
+      listCollection<Category>("categories"),
+      listCollection<VariableSchema>("variableSchemas"),
+    ]);
 
-    if (!options.includePrivate) {
-      prompts = prompts.filter((prompt) => !prompt.isPrivate);
-    }
+    const caches = {
+      promptTags,
+      tags: new Map(tags.map((tag) => [tag.id, tag])),
+      categories: new Map(categories.map((category) => [category.id, category])),
+      schemas: new Map(schemas.map((schema) => [schema.id, schema])),
+    };
 
-    let hydrated = prompts.map(hydratePrompt);
+    let hydrated = await Promise.all(prompts.map((prompt) => hydratePrompt(prompt, caches)));
 
     if (options.categoryId) {
       hydrated = hydrated.filter((prompt) => prompt.categoryId === options.categoryId);
     }
-
     if (options.tagIds?.length) {
       hydrated = hydrated.filter((prompt) =>
         options.tagIds!.every((tagId) => prompt.tags.some((tag) => tag.id === tagId)),
       );
     }
-
     if (options.isFavorite) {
       hydrated = hydrated.filter((prompt) => prompt.isFavorite);
     }
-
     if (options.privateFilter === "private") {
       hydrated = hydrated.filter((prompt) => prompt.isPrivate);
     } else if (options.privateFilter === "public") {
       hydrated = hydrated.filter((prompt) => !prompt.isPrivate);
     }
-
     if (options.minRating) {
       hydrated = hydrated.filter((prompt) => prompt.rating >= (options.minRating ?? 0));
     }
-
     if (options.search) {
       hydrated = hydrated.filter((prompt) => matchesSearch(prompt, options.search!));
     }
@@ -159,33 +183,20 @@ export class MemoryPromptRepository implements PromptRepository {
       updatedAt: timestamp,
       lastUsedAt: null,
     };
-    getMemoryTables().prompts.set(prompt.id, prompt);
-    touch();
+    await upsertCollectionItem("prompts", prompt);
     return hydratePrompt(prompt);
   }
 
   async update(id: string, input: Partial<Prompt>): Promise<PromptWithRelations> {
-    const existing = getMemoryTables().prompts.get(id);
+    const existing = await getCollectionItem<Prompt>("prompts", id);
     if (!existing) throw new Error("Prompt not found");
     const updated: Prompt = { ...existing, ...input, id, updatedAt: now() };
-    getMemoryTables().prompts.set(id, updated);
-    touch();
+    await upsertCollectionItem("prompts", updated);
     return hydratePrompt(updated);
   }
 
   async delete(id: string): Promise<void> {
-    const db = getMemoryTables();
-    for (const [key, item] of db.promptTags) {
-      if (item.promptId === id) db.promptTags.delete(key);
-    }
-    for (const [key, item] of db.versions) {
-      if (item.promptId === id) db.versions.delete(key);
-    }
-    for (const [key, item] of db.results) {
-      if (item.promptId === id) db.results.delete(key);
-    }
-    db.prompts.delete(id);
-    touch();
+    await deleteCollectionItem("prompts", id);
   }
 
   async duplicate(id: string): Promise<PromptWithRelations> {
@@ -194,7 +205,7 @@ export class MemoryPromptRepository implements PromptRepository {
 
     let schemaId = source.schemaId;
     if (source.schema) {
-      const cloned = await memorySchemaRepository.clone(source.schema.id, `${source.schema.name} (副本)`);
+      const cloned = await httpSchemaRepository.clone(source.schema.id, `${source.schema.name} (副本)`);
       schemaId = cloned.id;
     }
 
@@ -219,15 +230,13 @@ export class MemoryPromptRepository implements PromptRepository {
   }
 
   async setTags(promptId: string, tagIds: string[]): Promise<void> {
-    const db = getMemoryTables();
-    for (const [key, item] of db.promptTags) {
-      if (item.promptId === promptId) db.promptTags.delete(key);
-    }
-    for (const tagId of tagIds) {
-      const row = { id: generateId(), promptId, tagId };
-      db.promptTags.set(row.id, row);
-    }
-    touch();
+    const existing = await listCollection<PromptTag>("promptTags", { promptId });
+    await Promise.all(existing.map((item) => deleteCollectionItem("promptTags", item.id)));
+    await Promise.all(
+      tagIds.map((tagId) =>
+        upsertCollectionItem("promptTags", { id: generateId(), promptId, tagId }),
+      ),
+    );
   }
 
   async touchLastUsed(id: string): Promise<void> {
@@ -235,11 +244,10 @@ export class MemoryPromptRepository implements PromptRepository {
   }
 }
 
-export class MemoryCategoryRepository implements CategoryRepository {
+export class HttpCategoryRepository implements CategoryRepository {
   async getAll(): Promise<Category[]> {
-    return [...getMemoryTables().categories.values()].sort((a, b) =>
-      a.name.localeCompare(b.name, "zh-CN"),
-    );
+    const items = await listCollection<Category>("categories");
+    return items.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   }
 
   async create(name: string): Promise<Category> {
@@ -250,35 +258,26 @@ export class MemoryCategoryRepository implements CategoryRepository {
       createdAt: timestamp,
       updatedAt: timestamp,
     };
-    getMemoryTables().categories.set(category.id, category);
-    touch();
+    await upsertCollectionItem("categories", category);
     return category;
   }
 
   async update(id: string, name: string): Promise<Category> {
-    const existing = getMemoryTables().categories.get(id);
+    const existing = await getCollectionItem<Category>("categories", id);
     if (!existing) throw new Error("Category not found");
     const updated = { ...existing, name, updatedAt: now() };
-    getMemoryTables().categories.set(id, updated);
-    touch();
+    await upsertCollectionItem("categories", updated);
     return updated;
   }
 
   async delete(id: string): Promise<void> {
-    const db = getMemoryTables();
-    for (const [key, prompt] of db.prompts) {
-      if (prompt.categoryId === id) {
-        db.prompts.set(key, { ...prompt, categoryId: null });
-      }
-    }
-    db.categories.delete(id);
-    touch();
+    await deleteCollectionItem("categories", id);
   }
 
   async findOrCreate(name: string): Promise<Category> {
     const trimmed = name.trim();
     if (!trimmed) throw new Error("Category name required");
-    const found = [...getMemoryTables().categories.values()].find(
+    const found = (await this.getAll()).find(
       (category) => category.name.toLowerCase() === trimmed.toLowerCase(),
     );
     if (found) return found;
@@ -286,25 +285,25 @@ export class MemoryCategoryRepository implements CategoryRepository {
   }
 }
 
-export class MemoryTagRepository implements TagRepository {
+export class HttpTagRepository implements TagRepository {
   async getAll(): Promise<Tag[]> {
-    return [...getMemoryTables().tags.values()].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+    const items = await listCollection<Tag>("tags");
+    return items.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   }
 
   async getById(id: string): Promise<Tag | null> {
-    return getMemoryTables().tags.get(id) ?? null;
+    return getCollectionItem<Tag>("tags", id);
   }
 
   async create(name: string): Promise<Tag> {
     const flatName = flattenTagName(name.trim());
     const tag: Tag = { id: generateId(), name: flatName, createdAt: now() };
-    getMemoryTables().tags.set(tag.id, tag);
-    touch();
+    await upsertCollectionItem("tags", tag);
     return tag;
   }
 
   async update(id: string, input: Partial<Pick<Tag, "name" | "style">>): Promise<Tag> {
-    const existing = getMemoryTables().tags.get(id);
+    const existing = await getCollectionItem<Tag>("tags", id);
     if (!existing) throw new Error("Tag not found");
 
     const next: Tag = { ...existing, updatedAt: now() };
@@ -312,7 +311,7 @@ export class MemoryTagRepository implements TagRepository {
     if (input.name !== undefined) {
       const flatName = flattenTagName(input.name.trim());
       if (!flatName) throw new Error("Tag name cannot be empty");
-      const duplicate = [...getMemoryTables().tags.values()].find(
+      const duplicate = (await this.getAll()).find(
         (tag) => tag.id !== id && tag.name.toLowerCase() === flatName.toLowerCase(),
       );
       if (duplicate) throw new Error("Tag name already exists");
@@ -325,22 +324,16 @@ export class MemoryTagRepository implements TagRepository {
       else delete next.style;
     }
 
-    getMemoryTables().tags.set(id, next);
-    touch();
+    await upsertCollectionItem("tags", next);
     return next;
   }
 
   async delete(id: string): Promise<void> {
-    const db = getMemoryTables();
-    for (const [key, item] of db.promptTags) {
-      if (item.tagId === id) db.promptTags.delete(key);
-    }
-    db.tags.delete(id);
-    touch();
+    await deleteCollectionItem("tags", id);
   }
 
   async findOrCreate(names: string[]): Promise<Tag[]> {
-    const existing = [...getMemoryTables().tags.values()];
+    const existing = await this.getAll();
     const results: Tag[] = [];
 
     for (const rawName of names) {
@@ -360,60 +353,53 @@ export class MemoryTagRepository implements TagRepository {
   }
 }
 
-export class MemoryVersionRepository implements VersionRepository {
+export class HttpVersionRepository implements VersionRepository {
   async getByPromptId(promptId: string): Promise<PromptVersion[]> {
-    return [...getMemoryTables().versions.values()]
-      .filter((item) => item.promptId === promptId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const items = await listCollection<PromptVersion>("versions", { promptId });
+    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async create(input: Omit<PromptVersion, "id" | "createdAt">): Promise<PromptVersion> {
     const version: PromptVersion = { ...input, id: generateId(), createdAt: now() };
-    getMemoryTables().versions.set(version.id, version);
-    touch();
+    await upsertCollectionItem("versions", version);
     return version;
   }
 
   async getById(id: string): Promise<PromptVersion | null> {
-    return getMemoryTables().versions.get(id) ?? null;
+    return getCollectionItem<PromptVersion>("versions", id);
   }
 
   async delete(id: string): Promise<void> {
-    const db = getMemoryTables();
-    const version = db.versions.get(id);
+    const version = await this.getById(id);
     if (!version) return;
-    const prompt = db.prompts.get(version.promptId);
+    const prompt = await getCollectionItem<Prompt>("prompts", version.promptId);
     if (prompt?.currentVersionId === id) {
-      db.prompts.set(version.promptId, { ...prompt, currentVersionId: null });
+      await upsertCollectionItem("prompts", { ...prompt, currentVersionId: null });
     }
-    db.versions.delete(id);
-    touch();
+    await deleteCollectionItem("versions", id);
   }
 }
 
-export class MemoryResultRepository implements ResultRepository {
+export class HttpResultRepository implements ResultRepository {
   async getByPromptId(promptId: string): Promise<PromptResult[]> {
-    return [...getMemoryTables().results.values()]
-      .filter((item) => item.promptId === promptId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const items = await listCollection<PromptResult>("results", { promptId });
+    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async create(input: Omit<PromptResult, "id" | "createdAt">): Promise<PromptResult> {
     const result: PromptResult = { ...input, id: generateId(), createdAt: now() };
-    getMemoryTables().results.set(result.id, result);
-    touch();
+    await upsertCollectionItem("results", result);
     return result;
   }
 
   async delete(id: string): Promise<void> {
-    getMemoryTables().results.delete(id);
-    touch();
+    await deleteCollectionItem("results", id);
   }
 
   async getCoverImageUrls(promptIds: string[]): Promise<Record<string, string[]>> {
     if (promptIds.length === 0) return {};
     const idSet = new Set(promptIds);
-    const rows = [...getMemoryTables().results.values()]
+    const rows = (await listCollection<PromptResult>("results"))
       .filter((row) => idSet.has(row.promptId))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -428,19 +414,18 @@ export class MemoryResultRepository implements ResultRepository {
   }
 }
 
-export class MemorySchemaRepository implements SchemaRepository {
+export class HttpSchemaRepository implements SchemaRepository {
   async getById(id: string): Promise<VariableSchema | null> {
-    return getMemoryTables().variableSchemas.get(id) ?? null;
+    return getCollectionItem<VariableSchema>("variableSchemas", id);
   }
 
   async getAll(): Promise<VariableSchema[]> {
-    return [...getMemoryTables().variableSchemas.values()].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt),
-    );
+    const items = await listCollection<VariableSchema>("variableSchemas");
+    return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   async getTemplates(): Promise<VariableSchema[]> {
-    return (await this.getAll()).filter((schema) => schema.isTemplate);
+    return listCollection<VariableSchema>("variableSchemas", { template: "1" });
   }
 
   async findTemplateByFieldKey(
@@ -467,8 +452,7 @@ export class MemorySchemaRepository implements SchemaRepository {
       createdAt: timestamp,
       updatedAt: timestamp,
     };
-    getMemoryTables().variableSchemas.set(schema.id, schema);
-    touch();
+    await upsertCollectionItem("variableSchemas", schema);
     return schema;
   }
 
@@ -476,21 +460,19 @@ export class MemorySchemaRepository implements SchemaRepository {
     id: string,
     input: Partial<Pick<VariableSchema, "name" | "fields" | "isTemplate">>,
   ): Promise<VariableSchema> {
-    const existing = getMemoryTables().variableSchemas.get(id);
+    const existing = await getCollectionItem<VariableSchema>("variableSchemas", id);
     if (!existing) throw new Error("Schema not found");
     const updated = { ...existing, ...input, updatedAt: now() };
-    getMemoryTables().variableSchemas.set(id, updated);
-    touch();
+    await upsertCollectionItem("variableSchemas", updated);
     return updated;
   }
 
   async delete(id: string): Promise<void> {
-    getMemoryTables().variableSchemas.delete(id);
-    touch();
+    await deleteCollectionItem("variableSchemas", id);
   }
 
   async clone(id: string, name?: string): Promise<VariableSchema> {
-    const existing = getMemoryTables().variableSchemas.get(id);
+    const existing = await getCollectionItem<VariableSchema>("variableSchemas", id);
     if (!existing) throw new Error("Schema not found");
     return this.create({
       name: name ?? `${existing.name} (副本)`,
@@ -500,35 +482,44 @@ export class MemorySchemaRepository implements SchemaRepository {
   }
 }
 
-export class MemoryImportExportRepository implements ImportExportRepository {
+export class HttpImportExportRepository implements ImportExportRepository {
   async exportAll(includePrivate: boolean): Promise<ExportBundle> {
-    const prompts = includePrivate
-      ? [...getMemoryTables().prompts.values()]
-      : [...getMemoryTables().prompts.values()].filter((prompt) => !prompt.isPrivate);
-    return this.exportPrompts(
-      prompts.map((prompt) => prompt.id),
-      includePrivate,
-    );
-  }
+    const [prompts, categories, tags, promptTags, variableSchemas, versions, results] =
+      await Promise.all([
+        listCollection<Prompt>("prompts", { includePrivate: includePrivate ? "1" : "0" }),
+        listCollection<Category>("categories"),
+        listCollection<Tag>("tags"),
+        listCollection<PromptTag>("promptTags"),
+        listCollection<VariableSchema>("variableSchemas"),
+        listCollection<PromptVersion>("versions"),
+        listCollection<PromptResult>("results"),
+      ]);
 
-  async exportPrompts(promptIds: string[], includePrivate: boolean): Promise<ExportBundle> {
-    const db = getMemoryTables();
-    const promptIdSet = new Set(promptIds);
-    const prompts = [...db.prompts.values()].filter(
-      (prompt) => promptIdSet.has(prompt.id) && (includePrivate || !prompt.isPrivate),
-    );
     const ids = new Set(prompts.map((prompt) => prompt.id));
-
     return {
       version: 2,
       exportedAt: now(),
       prompts,
-      categories: [...db.categories.values()],
-      tags: [...db.tags.values()],
-      promptTags: [...db.promptTags.values()].filter((item) => ids.has(item.promptId)),
-      variableSchemas: [...db.variableSchemas.values()],
-      versions: [...db.versions.values()].filter((item) => ids.has(item.promptId)),
-      results: [...db.results.values()].filter((item) => ids.has(item.promptId)),
+      categories,
+      tags,
+      promptTags: promptTags.filter((item) => ids.has(item.promptId)),
+      variableSchemas,
+      versions: versions.filter((item) => ids.has(item.promptId)),
+      results: results.filter((item) => ids.has(item.promptId)),
+    };
+  }
+
+  async exportPrompts(promptIds: string[], includePrivate: boolean): Promise<ExportBundle> {
+    const all = await this.exportAll(includePrivate);
+    const idSet = new Set(promptIds);
+    const prompts = all.prompts.filter((prompt) => idSet.has(prompt.id));
+    const ids = new Set(prompts.map((prompt) => prompt.id));
+    return {
+      ...all,
+      prompts,
+      promptTags: all.promptTags.filter((item) => ids.has(item.promptId)),
+      versions: all.versions.filter((item) => ids.has(item.promptId)),
+      results: all.results.filter((item) => ids.has(item.promptId)),
     };
   }
 
@@ -536,52 +527,41 @@ export class MemoryImportExportRepository implements ImportExportRepository {
     bundle: ExportBundle,
     strategy: ImportConflictStrategy,
   ): Promise<{ imported: number; skipped: number }> {
-    const db = getMemoryTables();
     let imported = 0;
     let skipped = 0;
 
-    const upsert = <T extends { id: string }>(map: Map<string, T>, item: T) => {
-      const existing = map.get(item.id);
+    const upsert = async <T extends { id: string }>(collection: Parameters<typeof upsertCollectionItem>[0], item: T) => {
+      const existing = await getCollectionItem(collection, item.id);
       if (existing && strategy === "skip") {
         skipped += 1;
         return;
       }
       if (existing && strategy === "rename") {
         const renamed = { ...item, id: generateId() };
-        map.set(renamed.id, renamed);
+        await upsertCollectionItem(collection, renamed);
         imported += 1;
         return;
       }
-      map.set(item.id, item);
+      await upsertCollectionItem(collection, item);
       imported += 1;
     };
 
-    for (const category of bundle.categories) upsert(db.categories, category);
-    for (const tag of bundle.tags) upsert(db.tags, { ...tag, name: flattenTagName(tag.name) });
-    for (const schema of bundle.variableSchemas) upsert(db.variableSchemas, schema);
-    for (const prompt of bundle.prompts) upsert(db.prompts, prompt);
-    for (const promptTag of bundle.promptTags) upsert(db.promptTags, promptTag);
-    for (const version of bundle.versions) upsert(db.versions, version);
-    for (const result of bundle.results) upsert(db.results, result);
+    for (const category of bundle.categories) await upsert("categories", category);
+    for (const tag of bundle.tags) await upsert("tags", { ...tag, name: flattenTagName(tag.name) });
+    for (const schema of bundle.variableSchemas) await upsert("variableSchemas", schema);
+    for (const prompt of bundle.prompts) await upsert("prompts", prompt);
+    for (const promptTag of bundle.promptTags) await upsert("promptTags", promptTag);
+    for (const version of bundle.versions) await upsert("versions", version);
+    for (const result of bundle.results) await upsert("results", result);
 
-    touch();
     return { imported, skipped };
   }
 }
 
-export const memoryPromptRepository = new MemoryPromptRepository();
-export const memoryCategoryRepository = new MemoryCategoryRepository();
-export const memoryTagRepository = new MemoryTagRepository();
-export const memoryVersionRepository = new MemoryVersionRepository();
-export const memoryResultRepository = new MemoryResultRepository();
-export const memorySchemaRepository = new MemorySchemaRepository();
-export const memoryImportExportRepository = new MemoryImportExportRepository();
-
-export function exportMemoryBundle(includePrivate = true): ExportBundle {
-  return includePrivate
-    ? memoryToBundle()
-    : {
-        ...memoryToBundle(),
-        prompts: memoryToBundle().prompts.filter((prompt) => !prompt.isPrivate),
-      };
-}
+export const httpPromptRepository = new HttpPromptRepository();
+export const httpCategoryRepository = new HttpCategoryRepository();
+export const httpTagRepository = new HttpTagRepository();
+export const httpVersionRepository = new HttpVersionRepository();
+export const httpResultRepository = new HttpResultRepository();
+export const httpSchemaRepository = new HttpSchemaRepository();
+export const httpImportExportRepository = new HttpImportExportRepository();

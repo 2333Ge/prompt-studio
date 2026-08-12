@@ -1,6 +1,6 @@
 # Prompt Studio
 
-本地优先的 Prompt 管理工作台，基于 Next.js、Dexie（IndexedDB）、Monaco Editor 与 XRender。
+本地优先的 Prompt 管理工作台，基于 Next.js、Dexie（IndexedDB）、Monaco Editor 与 XRender；可选切换为 Neon 云端按集合 CRUD。
 
 ## 功能
 
@@ -11,7 +11,7 @@
 - 可选 Cloudflare R2 上传结果图片
 - 隐私模式：隐藏开关
 - JSON 导入 / 导出
-- 使用云端数据（可选）：Neon 为唯一数据源；可关闭并回退本地 IndexedDB；需站点密码
+- 使用云端数据（可选）：开启后按集合 HTTP 读写 Neon（如 Tags 只请求 tags）；关闭回退本地 IndexedDB；需站点密码
 - 翻译辅助：基于 SiliconFlow AI（不持久化）
 
 ## 快速开始
@@ -27,7 +27,7 @@ pnpm dev
 
 - `R2_*`：Cloudflare R2 结果图片上传
 - `DATABASE_URL`：Neon Postgres（Vercel Marketplace 安装 Neon Free）；Settings 中「使用云端数据」
-- `SITE_ACCESS_PASSWORD`：保护 `/api/media/*` 与 `/api/sync/*`
+- `SITE_ACCESS_PASSWORD`：保护 `/api/media/*` 与 `/api/data/*`
 
 ## 脚本
 
@@ -38,7 +38,8 @@ pnpm dev
 ## 架构
 
 ```
-UI (Next.js) -> Zustand -> Repository -> Dexie (IndexedDB)
+本地：UI -> Repository -> Dexie (IndexedDB)
+云端：UI -> Repository -> /api/data/:collection -> Neon sync_entities
 ```
 
 产品与设计文档见 `prompt-studio.md`、`deep-research-report.md`。

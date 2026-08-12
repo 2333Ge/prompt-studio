@@ -7,9 +7,11 @@ import { Label } from "@/components/ui/label";
 import { unlockSiteAccess } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { migrateFlatTagNames } from "@/lib/db/migrate-tags";
+import { setDataSourceMode } from "@/lib/repositories/active";
 import { seedIfEmpty } from "@/lib/seed";
 import { useSettingsStore } from "@/lib/stores";
-import { setCloudAuthHandler, hydrateCloudModeFromRemote } from "@/lib/sync/cloud-runtime";
+import { activateCloudMode, setCloudAuthHandler } from "@/lib/sync/cloud-runtime";
+import { fetchDataStatus } from "@/lib/sync/client";
 import { toast } from "sonner";
 
 async function waitForSettingsHydration() {
@@ -46,14 +48,16 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         const cloudEnabled = useSettingsStore.getState().cloudDataEnabled;
         setCloudBoot(cloudEnabled);
         if (cloudEnabled) {
-          await hydrateCloudModeFromRemote();
+          await fetchDataStatus();
           if (cancelled) return;
+          activateCloudMode();
           setBootError(null);
           setNeedsUnlock(false);
           setReady(true);
           return;
         }
 
+        setDataSourceMode("local");
         await getDb().open();
         await migrateFlatTagNames();
         await seedIfEmpty();
@@ -90,11 +94,12 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     try {
       await unlockSiteAccess(password.trim());
       setPassword("");
-      toast.success("已解锁，正在加载云端数据…");
+      toast.success("已解锁，正在进入云端模式…");
       setBootError(null);
       setNeedsUnlock(false);
       setReady(false);
-      await hydrateCloudModeFromRemote();
+      await fetchDataStatus();
+      activateCloudMode();
       setReady(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "解锁失败");
@@ -125,7 +130,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
               />
             </div>
             <Button disabled={unlockBusy} onClick={() => void handleUnlockAndRetry()}>
-              解锁并加载云端
+              解锁并进入云端
             </Button>
           </div>
         ) : null}
@@ -136,7 +141,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
   if (!ready) {
     return (
       <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        {cloudBoot ? "正在从云端加载数据…" : "正在初始化本地数据库…"}
+        {cloudBoot ? "正在连接云端…" : "正在初始化本地数据库…"}
       </div>
     );
   }

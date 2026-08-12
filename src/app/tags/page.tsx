@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import { tagRepository } from "@/lib/repositories";
 import { hasTagStyle, tagStyleToCss } from "@/lib/tag-style";
 import { cn } from "@/lib/utils";
@@ -17,13 +18,17 @@ export default function TagsPage() {
   const [tags, setTags] = useState<Tag[]>([]);
   const [name, setName] = useState("");
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setTags(await tagRepository.getAll());
-  };
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
+
+  useCloudDataRefresh(() => {
+    void refresh();
+  });
 
   const handleCreate = async () => {
     if (!name.trim()) return;

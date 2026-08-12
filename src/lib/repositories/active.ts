@@ -8,14 +8,14 @@ import {
   versionRepository as dexieVersionRepository,
 } from "./dexie-repositories";
 import {
-  memoryCategoryRepository,
-  memoryImportExportRepository,
-  memoryPromptRepository,
-  memoryResultRepository,
-  memorySchemaRepository,
-  memoryTagRepository,
-  memoryVersionRepository,
-} from "./memory-repositories";
+  httpCategoryRepository,
+  httpImportExportRepository,
+  httpPromptRepository,
+  httpResultRepository,
+  httpSchemaRepository,
+  httpTagRepository,
+  httpVersionRepository,
+} from "./http-repositories";
 import type {
   CategoryRepository,
   ImportExportRepository,
@@ -40,18 +40,18 @@ const dexie = {
   importExport: dexieImportExportRepository,
 };
 
-const memory = {
-  prompt: memoryPromptRepository,
-  category: memoryCategoryRepository,
-  tag: memoryTagRepository,
-  version: memoryVersionRepository,
-  result: memoryResultRepository,
-  schema: memorySchemaRepository,
-  importExport: memoryImportExportRepository,
+const http = {
+  prompt: httpPromptRepository,
+  category: httpCategoryRepository,
+  tag: httpTagRepository,
+  version: httpVersionRepository,
+  result: httpResultRepository,
+  schema: httpSchemaRepository,
+  importExport: httpImportExportRepository,
 };
 
 function active() {
-  return mode === "cloud" ? memory : dexie;
+  return mode === "cloud" ? http : dexie;
 }
 
 export function getDataSourceMode(): DataSourceMode {

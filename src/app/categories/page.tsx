@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import { categoryRepository } from "@/lib/repositories";
 import type { Category } from "@/types";
 
@@ -15,13 +16,17 @@ export default function CategoriesPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setCategories(await categoryRepository.getAll());
-  };
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
+
+  useCloudDataRefresh(() => {
+    void refresh();
+  });
 
   const handleCreate = async () => {
     if (!name.trim()) return;

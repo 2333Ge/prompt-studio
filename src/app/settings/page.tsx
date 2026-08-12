@@ -4,14 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { Cloud, Download, Lock, Shield, ShieldOff, Unlock, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -31,15 +23,19 @@ import { getDataSourceMode, importExportRepository } from "@/lib/repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
 import { activateCloudMode, deactivateCloudModeToLocal } from "@/lib/sync/cloud-runtime";
-import { fetchSyncStatus, pullSyncBundle, type SyncStatus } from "@/lib/sync/client";
-import {
-  bundleHasData,
-  emptyExportBundle,
-  resolveBootstrapBundle,
-  type CloudBootstrapChoice,
-} from "@/lib/sync/merge-bundle";
+import { fetchDataStatus, importDataBundle, type DataStatus } from "@/lib/sync/client";
+import { bundleHasData, emptyExportBundle } from "@/lib/sync/bundle";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
 import { toast } from "sonner";
+
+function statusHasData(status: DataStatus) {
+  return (
+    (status.promptCount ?? 0) > 0 ||
+    (status.tagCount ?? 0) > 0 ||
+    (status.categoryCount ?? 0) > 0 ||
+    (status.schemaCount ?? 0) > 0
+  );
+}
 
 export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -63,11 +59,8 @@ export default function SettingsPage() {
   const [siteAccess, setSiteAccess] = useState<SiteAccessStatus | null>(null);
   const [sitePassword, setSitePassword] = useState("");
   const [siteAccessBusy, setSiteAccessBusy] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncStatus, setSyncStatus] = useState<DataStatus | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
-  const [conflictOpen, setConflictOpen] = useState(false);
-  const [pendingLocal, setPendingLocal] = useState<ExportBundle | null>(null);
-  const [pendingRemote, setPendingRemote] = useState<ExportBundle | null>(null);
 
   const refreshSiteAccess = async () => {
     setSiteAccess(await fetchSiteAccessStatus());
@@ -75,7 +68,7 @@ export default function SettingsPage() {
 
   const refreshSyncStatus = async () => {
     try {
-      setSyncStatus(await fetchSyncStatus());
+      setSyncStatus(await fetchDataStatus());
     } catch (error) {
       if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
         setSyncStatus(null);
@@ -147,10 +140,10 @@ export default function SettingsPage() {
     toast.success(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
   };
 
-  const finishEnableCloud = async (bundle: ExportBundle) => {
-    await activateCloudMode(bundle);
+  const finishEnableCloud = () => {
+    activateCloudMode();
     enableCloudData();
-    toast.success("已启用云端数据");
+    toast.success("已启用云端数据（按集合读写远程）");
     window.location.reload();
   };
 
@@ -166,34 +159,15 @@ export default function SettingsPage() {
 
     setCloudBusy(true);
     try {
-      const local = await importExportRepository.exportAll(true);
-
-      let remote: ExportBundle | null = null;
-      try {
-        remote = (await pullSyncBundle()).bundle;
-      } catch (error) {
-        if (error instanceof Error && error.message === "SITE_ACCESS_REQUIRED") {
-          toast.error("请先解锁站点接口访问");
-          return;
-        }
-        if (!(error instanceof Error && error.message.includes("还没有快照"))) {
-          throw error;
-        }
-      }
-
-      const localHas = bundleHasData(local);
-      const remoteHas = remote ? bundleHasData(remote) : false;
-
-      if (localHas && remoteHas) {
-        setPendingLocal(local);
-        setPendingRemote(remote);
-        setConflictOpen(true);
+      const status = await fetchDataStatus();
+      if (statusHasData(status)) {
+        finishEnableCloud();
         return;
       }
 
-      const choice: CloudBootstrapChoice = remoteHas ? "ignore_local" : "sync_local";
-      const bundle = resolveBootstrapBundle(local, remote, choice);
-      await finishEnableCloud(bundleHasData(bundle) ? bundle : emptyExportBundle());
+      const local = await importExportRepository.exportAll(true);
+      await importDataBundle(bundleHasData(local) ? local : emptyExportBundle());
+      finishEnableCloud();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "启用失败");
     } finally {
@@ -201,23 +175,10 @@ export default function SettingsPage() {
     }
   };
 
-  const handleConflictChoice = async (choice: CloudBootstrapChoice) => {
-    if (!pendingLocal) return;
-    setCloudBusy(true);
-    try {
-      const bundle = resolveBootstrapBundle(pendingLocal, pendingRemote, choice);
-      setConflictOpen(false);
-      await finishEnableCloud(bundle);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "启用失败");
-      setCloudBusy(false);
-    }
-  };
-
   const handleDisableCloud = async () => {
     setCloudBusy(true);
     try {
-      if (getDataSourceMode() === "cloud") {
+      if (getDataSourceMode() === "cloud" || cloudDataEnabled) {
         await deactivateCloudModeToLocal();
       }
       disableCloudData();
@@ -232,6 +193,18 @@ export default function SettingsPage() {
   const cloudActive = cloudDataEnabled || getDataSourceMode() === "cloud";
   const showCloudCard =
     siteAccess !== null && (!siteAccess.protectionEnabled || siteAccess.unlocked);
+
+  const snapshotSummary = (status: DataStatus) => {
+    if (!statusHasData(status) && !status.updatedAt) return "尚无数据";
+    const parts = [
+      `${status.promptCount ?? 0} Prompt`,
+      `${status.tagCount ?? 0} 标签`,
+      `${status.categoryCount ?? 0} 目录`,
+      `${status.schemaCount ?? 0} 变量模板`,
+    ];
+    const time = status.updatedAt ? new Date(status.updatedAt).toLocaleString() : "—";
+    return `${time} · ${parts.join(" · ")}`;
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
@@ -321,7 +294,9 @@ export default function SettingsPage() {
               <Cloud className="h-4 w-4" />
               使用云端数据
             </CardTitle>
-            <CardDescription>开启后读写云端；关闭则回退本地</CardDescription>
+            <CardDescription>
+              开启后按集合读写 Neon（例如 Tags 页只请求 tags）；关闭则回退本地 IndexedDB。每个浏览器需启用一次。
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {syncStatus === null ? (
@@ -331,10 +306,7 @@ export default function SettingsPage() {
             ) : cloudActive ? (
               <>
                 <p className="text-sm text-muted-foreground">
-                  已启用。云端快照：
-                  {syncStatus.updatedAt
-                    ? `${new Date(syncStatus.updatedAt).toLocaleString()} · ${syncStatus.promptCount ?? 0} 条 Prompt`
-                    : "尚无数据"}
+                  已启用（按集合读写远程）。{snapshotSummary(syncStatus)}
                 </p>
                 <Button
                   variant="outline"
@@ -347,10 +319,10 @@ export default function SettingsPage() {
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">
-                  云端快照：
-                  {syncStatus.updatedAt
-                    ? `${new Date(syncStatus.updatedAt).toLocaleString()} · ${syncStatus.promptCount ?? 0} 条 Prompt`
-                    : "尚无"}
+                  远程：{snapshotSummary(syncStatus)}
+                  {(statusHasData(syncStatus)
+                    ? "。启用后直接使用远程，各页面按需拉取。"
+                    : "。启用后若远程为空，会把本地数据上传一次。")}
                 </p>
                 <Button disabled={cloudBusy} onClick={() => void handleEnableCloud()}>
                   <Cloud className="h-4 w-4" />
@@ -361,30 +333,6 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       )}
-
-      <Dialog open={conflictOpen} onOpenChange={setConflictOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>本地有未同步数据</DialogTitle>
-            <DialogDescription>
-              本地 {pendingLocal?.prompts.length ?? 0} 条；云端 {pendingRemote?.prompts.length ?? 0}{" "}
-              条。云端保留，选择如何处理本地。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="flex-col gap-2 sm:flex-col">
-            <Button
-              disabled={cloudBusy}
-              variant="outline"
-              onClick={() => void handleConflictChoice("ignore_local")}
-            >
-              忽略本地
-            </Button>
-            <Button disabled={cloudBusy} onClick={() => void handleConflictChoice("sync_local")}>
-              把本地推上云端
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <Card>
         <CardHeader>
