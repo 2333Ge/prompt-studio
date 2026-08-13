@@ -1,19 +1,18 @@
 import { NextResponse } from "next/server";
 import { withSiteAccess } from "@/lib/auth/server";
-import { exportAllEntities, isSyncDbConfigured } from "@/lib/sync/db";
+import { jsonServerError, requireSyncDbConfigured } from "@/lib/api/http";
+import { exportAllEntities } from "@/lib/sync/db";
 
 export const runtime = "nodejs";
 
 export const GET = withSiteAccess(async () => {
-  if (!isSyncDbConfigured()) {
-    return NextResponse.json({ error: "Database sync is not configured" }, { status: 503 });
-  }
+  const syncError = requireSyncDbConfigured();
+  if (syncError) return syncError;
 
   try {
     const { bundle, updatedAt } = await exportAllEntities();
     return NextResponse.json({ bundle, updatedAt });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Export failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonServerError(error, "Export failed");
   }
 });

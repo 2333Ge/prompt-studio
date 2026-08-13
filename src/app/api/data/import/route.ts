@@ -1,21 +1,18 @@
 import { NextResponse } from "next/server";
 import { withSiteAccess } from "@/lib/auth/server";
+import { jsonError, jsonServerError, parseJsonBody, requireSyncDbConfigured } from "@/lib/api/http";
 import { isExportBundle } from "@/lib/sync/bundle";
-import { importExportBundle, isSyncDbConfigured } from "@/lib/sync/db";
+import { importExportBundle } from "@/lib/sync/db";
 
 export const runtime = "nodejs";
 
 export const POST = withSiteAccess(async (request: Request) => {
-  if (!isSyncDbConfigured()) {
-    return NextResponse.json({ error: "Database sync is not configured" }, { status: 503 });
-  }
+  const syncError = requireSyncDbConfigured();
+  if (syncError) return syncError;
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body;
 
   const bundle =
     body && typeof body === "object" && "bundle" in body
@@ -23,7 +20,7 @@ export const POST = withSiteAccess(async (request: Request) => {
       : body;
 
   if (!isExportBundle(bundle)) {
-    return NextResponse.json({ error: "Invalid ExportBundle payload" }, { status: 400 });
+    return jsonError("Invalid ExportBundle payload", 400);
   }
 
   try {
@@ -34,7 +31,6 @@ export const POST = withSiteAccess(async (request: Request) => {
       tagCount: bundle.tags.length,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Import failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonServerError(error, "Import failed");
   }
 });

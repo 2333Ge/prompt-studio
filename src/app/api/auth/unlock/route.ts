@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
+import { jsonError, parseJsonBody } from "@/lib/api/http";
 import {
-  SITE_ACCESS_COOKIE,
   SITE_ACCESS_COOKIE_MAX_AGE,
   deriveAccessToken,
   isSiteAccessProtectionEnabled,
+  siteAccessCookieOptions,
   verifySitePassword,
 } from "@/lib/auth/site-access";
 
@@ -14,28 +15,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, unlocked: true, protectionEnabled: false });
   }
 
-  let password = "";
-  try {
-    const body = (await request.json()) as { password?: unknown };
-    password = typeof body.password === "string" ? body.password : "";
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+
+  const password =
+    parsed.body && typeof parsed.body === "object" && "password" in parsed.body
+      ? typeof (parsed.body as { password: unknown }).password === "string"
+        ? (parsed.body as { password: string }).password
+        : ""
+      : "";
 
   if (!(await verifySitePassword(password))) {
-    return NextResponse.json({ error: "密码错误" }, { status: 401 });
+    return jsonError("密码错误", 401);
   }
 
   const token = await deriveAccessToken(password);
   const response = NextResponse.json({ ok: true, unlocked: true, protectionEnabled: true });
   response.cookies.set({
-    name: SITE_ACCESS_COOKIE,
+    ...siteAccessCookieOptions(SITE_ACCESS_COOKIE_MAX_AGE),
     value: token,
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SITE_ACCESS_COOKIE_MAX_AGE,
   });
   return response;
 }

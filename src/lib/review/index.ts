@@ -1,9 +1,6 @@
-import {
-  DEFAULT_TEXT_MODEL,
-  isModelDisabledError,
-} from "@/lib/siliconflow/models";
+import { DEFAULT_TEXT_MODEL } from "@/lib/siliconflow/models";
+import { streamChatCompletion } from "@/lib/siliconflow/client";
 
-const BASE_URL = "https://api.siliconflow.cn/v1";
 const THINKING_BUDGET = 256;
 
 export interface ReviewStreamUpdate {
@@ -48,13 +45,6 @@ ${sourceText}
 </source>`;
 }
 
-function formatApiError(status: number, message: string, model: string): Error {
-  if (isModelDisabledError(message)) {
-    return new Error(`模型「${model}」已下线或未开通。请在设置页更换模型。`);
-  }
-  return new Error(message || `API 错误 (${status})`);
-}
-
 function extractTagged(raw: string, tag: string): string {
   const open = `<${tag}>`;
   const close = `</${tag}>`;
@@ -73,78 +63,6 @@ function parseReviewContent(raw: string): Pick<ReviewStreamUpdate, "report" | "o
     raw,
     report: report || (optimized ? "" : raw.trim()),
     optimized,
-  };
-}
-
-async function readStreamContent(
-  body: ReadableStream<Uint8Array>,
-  onDelta?: (update: ReviewStreamUpdate) => void,
-): Promise<ReviewStreamUpdate> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let reasoning = "";
-  let content = "";
-
-  const emit = () => {
-    const parsed = parseReviewContent(content);
-    onDelta?.({
-      reasoning,
-      report: parsed.report,
-      optimized: parsed.optimized,
-      raw: parsed.raw,
-    });
-  };
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-
-      const payload = trimmed.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-
-      try {
-        const chunk = JSON.parse(payload) as {
-          choices?: {
-            delta?: {
-              content?: string | null;
-              reasoning_content?: string | null;
-            };
-          }[];
-        };
-        const delta = chunk.choices?.[0]?.delta;
-        if (!delta) continue;
-
-        let changed = false;
-        if (delta.reasoning_content) {
-          reasoning += delta.reasoning_content;
-          changed = true;
-        }
-        if (delta.content) {
-          content += delta.content;
-          changed = true;
-        }
-        if (changed) emit();
-      } catch {
-        // skip malformed SSE chunks
-      }
-    }
-  }
-
-  const parsed = parseReviewContent(content);
-  return {
-    reasoning,
-    report: parsed.report,
-    optimized: parsed.optimized,
-    raw: parsed.raw,
   };
 }
 
@@ -167,49 +85,39 @@ export async function reviewPrompt(
 
   const model = options.model || DEFAULT_TEXT_MODEL;
 
-  const response = await fetch(`${BASE_URL}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${options.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: buildSystemPrompt() },
-        { role: "user", content: buildUserMessage(text, options.notes) },
-      ],
-      temperature: 0.3,
-      stream: true,
-      enable_thinking: true,
-      thinking_budget: THINKING_BUDGET,
-    }),
+  const emit = (update: { reasoning: string; content: string }) => {
+    const parsed = parseReviewContent(update.content);
+    options.onDelta?.({
+      reasoning: update.reasoning,
+      report: parsed.report,
+      optimized: parsed.optimized,
+      raw: parsed.raw,
+    });
+  };
+
+  const result = await streamChatCompletion({
+    apiKey: options.apiKey,
+    model,
+    messages: [
+      { role: "system", content: buildSystemPrompt() },
+      { role: "user", content: buildUserMessage(text, options.notes) },
+    ],
+    temperature: 0.3,
+    enableThinking: true,
+    thinkingBudget: THINKING_BUDGET,
+    emptyBodyError: "审查流式响应为空",
+    onDelta: emit,
   });
 
-  if (!response.ok) {
-    let message = "";
-    try {
-      const body = (await response.json()) as { message?: string; error?: { message?: string } };
-      message = body.message ?? body.error?.message ?? "";
-    } catch {
-      // ignore parse error
-    }
-    throw formatApiError(response.status, message, model);
-  }
-
-  if (!response.body) {
-    throw new Error("审查流式响应为空");
-  }
-
-  const result = await readStreamContent(response.body, options.onDelta);
-  if (!result.report.trim() && !result.optimized.trim() && !result.raw.trim()) {
+  const parsed = parseReviewContent(result.content);
+  if (!parsed.report.trim() && !parsed.optimized.trim() && !parsed.raw.trim()) {
     throw new Error("审查结果为空");
   }
 
   return {
     reasoning: result.reasoning.trim(),
-    report: result.report.trim(),
-    optimized: result.optimized.trim(),
-    raw: result.raw.trim(),
+    report: parsed.report.trim(),
+    optimized: parsed.optimized.trim(),
+    raw: parsed.raw.trim(),
   };
 }

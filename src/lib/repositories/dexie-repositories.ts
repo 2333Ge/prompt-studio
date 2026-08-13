@@ -1,6 +1,5 @@
 import type { Table } from "dexie";
 import { flattenTagName } from "@/lib/db/migrate-tags";
-import { sanitizeTagStyle } from "@/lib/tag-style";
 import { generateId } from "@/lib/utils";
 import { getDb } from "@/lib/db";
 import type {
@@ -17,7 +16,6 @@ import type {
   VariableSchema,
 } from "@/types";
 import { findGlobalField } from "@/lib/variables/global-field-registry";
-import { extractImageUrls, mergeImageUrls } from "@/lib/storage/media-adapter";
 import type {
   CategoryRepository,
   ImportExportRepository,
@@ -27,8 +25,22 @@ import type {
   TagRepository,
   VersionRepository,
 } from "./interfaces";
-
-const now = () => new Date().toISOString();
+import {
+  buildCategory,
+  buildPrompt,
+  buildResult,
+  buildSchema,
+  buildTag,
+  buildVersion,
+  coversFromResults,
+  duplicatePromptFields,
+  filterAndSortPrompts,
+  findCategoryByName,
+  findTagByName,
+  nowIso,
+  prepareTagUpdate,
+  requireCategoryName,
+} from "./shared";
 
 async function hydratePrompt(prompt: Prompt): Promise<PromptWithRelations> {
   const db = getDb();
@@ -49,45 +61,6 @@ async function hydratePrompt(prompt: Prompt): Promise<PromptWithRelations> {
   };
 }
 
-function matchesSearch(prompt: PromptWithRelations, search: string): boolean {
-  const keyword = search.toLowerCase();
-  return (
-    prompt.title.toLowerCase().includes(keyword) ||
-    prompt.notes.toLowerCase().includes(keyword) ||
-    prompt.content.toLowerCase().includes(keyword) ||
-    prompt.tags.some((tag) => tag.name.toLowerCase().includes(keyword))
-  );
-}
-
-function compareTitles(left: string, right: string, sortOrder: "asc" | "desc"): number {
-  const result = left.localeCompare(right, "zh-CN", { numeric: true, sensitivity: "base" });
-  return sortOrder === "asc" ? result : -result;
-}
-
-function sortPrompts(prompts: PromptWithRelations[], options?: PromptQueryOptions): PromptWithRelations[] {
-  const sortBy = options?.sortBy ?? "updatedAt";
-  const sortOrder = options?.sortOrder ?? "desc";
-
-  return [...prompts].sort((a, b) => {
-    const left = a[sortBy];
-    const right = b[sortBy];
-
-    if (left == null && right == null) return 0;
-    if (left == null) return 1;
-    if (right == null) return -1;
-
-    if (typeof left === "string" && typeof right === "string") {
-      return compareTitles(left, right, sortOrder);
-    }
-
-    if (typeof left === "number" && typeof right === "number") {
-      return sortOrder === "asc" ? left - right : right - left;
-    }
-
-    return 0;
-  });
-}
-
 export class DexiePromptRepository implements PromptRepository {
   async getById(id: string, includePrivate = false): Promise<PromptWithRelations | null> {
     const prompt = await getDb().prompts.get(id);
@@ -104,59 +77,12 @@ export class DexiePromptRepository implements PromptRepository {
       prompts = prompts.filter((prompt) => !prompt.isPrivate);
     }
 
-    let hydrated = await Promise.all(prompts.map(hydratePrompt));
-
-    if (options.categoryId) {
-      hydrated = hydrated.filter((prompt) => prompt.categoryId === options.categoryId);
-    }
-
-    if (options.tagIds?.length) {
-      hydrated = hydrated.filter((prompt) =>
-        options.tagIds!.every((tagId) => prompt.tags.some((tag) => tag.id === tagId)),
-      );
-    }
-
-    if (options.isFavorite) {
-      hydrated = hydrated.filter((prompt) => prompt.isFavorite);
-    }
-
-    if (options.privateFilter === "private") {
-      hydrated = hydrated.filter((prompt) => prompt.isPrivate);
-    } else if (options.privateFilter === "public") {
-      hydrated = hydrated.filter((prompt) => !prompt.isPrivate);
-    }
-
-    if (options.minRating) {
-      hydrated = hydrated.filter((prompt) => prompt.rating >= (options.minRating ?? 0));
-    }
-
-    if (options.search) {
-      hydrated = hydrated.filter((prompt) => matchesSearch(prompt, options.search!));
-    }
-
-    return sortPrompts(hydrated, options);
+    const hydrated = await Promise.all(prompts.map(hydratePrompt));
+    return filterAndSortPrompts(hydrated, options);
   }
 
   async create(input: Partial<Prompt> & Pick<Prompt, "title">): Promise<PromptWithRelations> {
-    const timestamp = now();
-    const prompt: Prompt = {
-      id: generateId(),
-      title: input.title,
-      content: input.content ?? "",
-      notes: input.notes ?? "",
-      categoryId: input.categoryId ?? null,
-      rating: input.rating ?? 0,
-      isFavorite: input.isFavorite ?? false,
-      isPrivate: input.isPrivate ?? false,
-      schemaId: input.schemaId ?? null,
-      currentVersionId: null,
-      mediaRefs: input.mediaRefs ?? [],
-      variableValues: input.variableValues ?? {},
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      lastUsedAt: null,
-    };
-
+    const prompt = buildPrompt(input);
     await getDb().prompts.add(prompt);
     return hydratePrompt(prompt);
   }
@@ -171,7 +97,7 @@ export class DexiePromptRepository implements PromptRepository {
       ...existing,
       ...input,
       id,
-      updatedAt: now(),
+      updatedAt: nowIso(),
     };
 
     await getDb().prompts.put(updated);
@@ -198,18 +124,7 @@ export class DexiePromptRepository implements PromptRepository {
       schemaId = cloned.id;
     }
 
-    const duplicate = await this.create({
-      title: `${source.title} (副本)`,
-      content: source.content,
-      notes: source.notes,
-      categoryId: source.categoryId,
-      rating: source.rating,
-      isFavorite: source.isFavorite,
-      isPrivate: source.isPrivate,
-      schemaId,
-      variableValues: { ...(source.variableValues ?? {}) },
-    });
-
+    const duplicate = await this.create(duplicatePromptFields(source, schemaId));
     await this.setTags(
       duplicate.id,
       source.tags.map((tag) => tag.id),
@@ -233,7 +148,7 @@ export class DexiePromptRepository implements PromptRepository {
   }
 
   async touchLastUsed(id: string): Promise<void> {
-    await this.update(id, { lastUsedAt: now() });
+    await this.update(id, { lastUsedAt: nowIso() });
   }
 }
 
@@ -243,13 +158,7 @@ export class DexieCategoryRepository implements CategoryRepository {
   }
 
   async create(name: string): Promise<Category> {
-    const timestamp = now();
-    const category: Category = {
-      id: generateId(),
-      name,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
+    const category = buildCategory(name);
     await getDb().categories.add(category);
     return category;
   }
@@ -257,7 +166,7 @@ export class DexieCategoryRepository implements CategoryRepository {
   async update(id: string, name: string): Promise<Category> {
     const existing = await getDb().categories.get(id);
     if (!existing) throw new Error("Category not found");
-    const updated = { ...existing, name, updatedAt: now() };
+    const updated = { ...existing, name, updatedAt: nowIso() };
     await getDb().categories.put(updated);
     return updated;
   }
@@ -272,10 +181,8 @@ export class DexieCategoryRepository implements CategoryRepository {
   }
 
   async findOrCreate(name: string): Promise<Category> {
-    const trimmed = name.trim();
-    if (!trimmed) throw new Error("Category name required");
-    const existing = await getDb().categories.toArray();
-    const found = existing.find((category) => category.name.toLowerCase() === trimmed.toLowerCase());
+    const trimmed = requireCategoryName(name);
+    const found = findCategoryByName(await getDb().categories.toArray(), trimmed);
     if (found) return found;
     return this.create(trimmed);
   }
@@ -292,8 +199,7 @@ export class DexieTagRepository implements TagRepository {
   }
 
   async create(name: string): Promise<Tag> {
-    const flatName = flattenTagName(name.trim());
-    const tag: Tag = { id: generateId(), name: flatName, createdAt: now() };
+    const tag = buildTag(name);
     await getDb().tags.add(tag);
     return tag;
   }
@@ -305,31 +211,7 @@ export class DexieTagRepository implements TagRepository {
       throw new Error("Tag not found");
     }
 
-    const next: Tag = { ...existing, updatedAt: now() };
-
-    if (input.name !== undefined) {
-      const flatName = flattenTagName(input.name.trim());
-      if (!flatName) {
-        throw new Error("Tag name cannot be empty");
-      }
-      const duplicate = await db.tags
-        .filter((tag) => tag.id !== id && tag.name.toLowerCase() === flatName.toLowerCase())
-        .first();
-      if (duplicate) {
-        throw new Error("Tag name already exists");
-      }
-      next.name = flatName;
-    }
-
-    if (input.style !== undefined) {
-      const sanitized = sanitizeTagStyle(input.style);
-      if (sanitized) {
-        next.style = sanitized;
-      } else {
-        delete next.style;
-      }
-    }
-
+    const next = prepareTagUpdate(existing, input, await db.tags.toArray());
     await db.tags.put(next);
     return next;
   }
@@ -350,7 +232,7 @@ export class DexieTagRepository implements TagRepository {
     for (const rawName of names) {
       const name = flattenTagName(rawName.trim());
       if (!name) continue;
-      const found = existing.find((tag) => tag.name.toLowerCase() === name.toLowerCase());
+      const found = findTagByName(existing, name);
       if (found) {
         results.push(found);
       } else {
@@ -370,11 +252,7 @@ export class DexieVersionRepository implements VersionRepository {
   }
 
   async create(input: Omit<PromptVersion, "id" | "createdAt">): Promise<PromptVersion> {
-    const version: PromptVersion = {
-      ...input,
-      id: generateId(),
-      createdAt: now(),
-    };
+    const version = buildVersion(input);
     await getDb().versions.add(version);
     return version;
   }
@@ -404,11 +282,7 @@ export class DexieResultRepository implements ResultRepository {
   }
 
   async create(input: Omit<PromptResult, "id" | "createdAt">): Promise<PromptResult> {
-    const result: PromptResult = {
-      ...input,
-      id: generateId(),
-      createdAt: now(),
-    };
+    const result = buildResult(input);
     await getDb().results.add(result);
     return result;
   }
@@ -422,15 +296,7 @@ export class DexieResultRepository implements ResultRepository {
 
     const rows = await getDb().results.where("promptId").anyOf(promptIds).toArray();
     rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
-    const covers: Record<string, string[]> = {};
-    for (const row of rows) {
-      const current = covers[row.promptId] ?? [];
-      if (current.length >= 3) continue;
-      const next = mergeImageUrls(current, row.imageUrls, extractImageUrls(row.content)).slice(0, 3);
-      if (next.length > 0) covers[row.promptId] = next;
-    }
-    return covers;
+    return coversFromResults(rows);
   }
 }
 
@@ -457,15 +323,7 @@ export class DexieSchemaRepository implements SchemaRepository {
   async create(
     input: Pick<VariableSchema, "name" | "fields"> & Partial<Pick<VariableSchema, "isTemplate">>,
   ): Promise<VariableSchema> {
-    const timestamp = now();
-    const schema: VariableSchema = {
-      id: generateId(),
-      name: input.name,
-      fields: input.fields,
-      isTemplate: input.isTemplate ?? false,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
+    const schema = buildSchema(input);
     await getDb().variableSchemas.add(schema);
     return schema;
   }
@@ -476,7 +334,7 @@ export class DexieSchemaRepository implements SchemaRepository {
   ): Promise<VariableSchema> {
     const existing = await getDb().variableSchemas.get(id);
     if (!existing) throw new Error("Schema not found");
-    const updated = { ...existing, ...input, updatedAt: now() };
+    const updated = { ...existing, ...input, updatedAt: nowIso() };
     await getDb().variableSchemas.put(updated);
     return updated;
   }
@@ -526,7 +384,7 @@ export class DexieImportExportRepository implements ImportExportRepository {
 
     return {
       version: 2,
-      exportedAt: now(),
+      exportedAt: nowIso(),
       prompts,
       categories,
       tags,

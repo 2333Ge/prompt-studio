@@ -1,31 +1,8 @@
 import { isSiteAccessRequiredResponse } from "@/lib/auth/client";
-
-export interface MediaItem {
-  id: string;
-  url: string;
-  name: string;
-  createdAt: string;
-}
+import { requestSameOrigin } from "@/lib/http/client";
 
 export interface MediaStorageAdapter {
   upload(file: File): Promise<string>;
-  list(prefix?: string): Promise<MediaItem[]>;
-  delete?(id: string): Promise<void>;
-}
-
-export class LocalMediaStorageAdapter implements MediaStorageAdapter {
-  async upload(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-  }
-
-  async list(): Promise<MediaItem[]> {
-    return [];
-  }
 }
 
 /** Uploads via Next.js API → Cloudflare R2; returns public URL. */
@@ -34,46 +11,34 @@ export class CloudflareR2StorageAdapter implements MediaStorageAdapter {
     const formData = new FormData();
     formData.append("file", file);
 
-    const response = await fetch("/api/media/upload", {
+    const { response, payload } = await requestSameOrigin("/api/media/upload", {
       method: "POST",
-      credentials: "same-origin",
       body: formData,
     });
 
-    const payload = (await response.json().catch(() => null)) as {
-      url?: string;
-      error?: string;
-      code?: string;
-    } | null;
-    if (isSiteAccessRequiredResponse(response, payload)) {
+    if (isSiteAccessRequiredResponse(response, payload as { code?: string } | null)) {
       throw new Error("需要先在设置页解锁站点接口访问");
     }
     if (!response.ok || !payload?.url) {
-      throw new Error(payload?.error || `Upload failed (${response.status})`);
+      throw new Error((payload?.error as string) || `Upload failed (${response.status})`);
     }
-    return payload.url;
-  }
-
-  async list(): Promise<MediaItem[]> {
-    return [];
+    return payload.url as string;
   }
 }
-
 
 export const mediaStorageAdapter: MediaStorageAdapter = new CloudflareR2StorageAdapter();
 
 export async function fetchMediaUploadConfigured(): Promise<boolean> {
   try {
-    const response = await fetch("/api/media/status", { credentials: "same-origin" });
+    const { response, payload } = await requestSameOrigin("/api/media/status");
     if (!response.ok) return false;
-    const payload = (await response.json()) as { configured?: boolean };
-    return Boolean(payload.configured);
+    return Boolean(payload?.configured);
   } catch {
     return false;
   }
 }
 
-export const IMAGE_URL_PATTERN = /https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|avif)(?:\?[^\s"'<>]*)?/gi;
+const IMAGE_URL_PATTERN = /https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|avif)(?:\?[^\s"'<>]*)?/gi;
 
 export function extractImageUrls(text: string): string[] {
   return Array.from(new Set(text.match(IMAGE_URL_PATTERN) ?? []));

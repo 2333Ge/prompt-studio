@@ -1,11 +1,9 @@
 import {
   DEFAULT_TEXT_MODEL,
-  isModelDisabledError,
   TRANSLATION_LANGUAGES,
   type TranslationLanguage,
 } from "@/lib/siliconflow/models";
-
-const BASE_URL = "https://api.siliconflow.cn/v1";
+import { streamChatCompletion } from "@/lib/siliconflow/client";
 
 interface ProtectedSegment {
   token: string;
@@ -59,74 +57,9 @@ ${protectedText}
 </source>`;
 }
 
-function formatApiError(status: number, message: string, model: string): Error {
-  if (isModelDisabledError(message)) {
-    return new Error(`模型「${model}」已下线或未开通。请在设置页更换翻译模型。`);
-  }
-  return new Error(message || `API 错误 (${status})`);
-}
-
 function languageLabelOf(targetLanguage: TranslationLanguage | string): string {
   const matched = TRANSLATION_LANGUAGES.find((lang) => lang.value === targetLanguage);
   return matched?.label ?? targetLanguage;
-}
-
-async function readStreamContent(
-  body: ReadableStream<Uint8Array>,
-  onDelta?: (update: TranslationStreamUpdate) => void,
-): Promise<TranslationStreamUpdate> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let reasoning = "";
-  let content = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-
-      const payload = trimmed.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-
-      try {
-        const chunk = JSON.parse(payload) as {
-          choices?: {
-            delta?: {
-              content?: string | null;
-              reasoning_content?: string | null;
-            };
-          }[];
-        };
-        const delta = chunk.choices?.[0]?.delta;
-        if (!delta) continue;
-
-        let changed = false;
-        if (delta.reasoning_content) {
-          reasoning += delta.reasoning_content;
-          changed = true;
-        }
-        if (delta.content) {
-          content += delta.content;
-          changed = true;
-        }
-        if (changed) {
-          onDelta?.({ reasoning, content });
-        }
-      } catch {
-        // skip malformed SSE chunks
-      }
-    }
-  }
-
-  return { reasoning, content };
 }
 
 export async function translateText(
@@ -150,47 +83,27 @@ export async function translateText(
   const { protectedText, segments } = protectSegments(text);
   const languageLabel = languageLabelOf(options.targetLanguage);
 
-  const response = await fetch(`${BASE_URL}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${options.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: buildSystemPrompt(languageLabel) },
-        { role: "user", content: buildUserMessage(protectedText, languageLabel) },
-      ],
-      temperature: 0.3,
-      stream: true,
-      enable_thinking: false,
-    }),
-  });
-
-  if (!response.ok) {
-    let message = "";
-    try {
-      const body = (await response.json()) as { message?: string; error?: { message?: string } };
-      message = body.message ?? body.error?.message ?? "";
-    } catch {
-      // ignore parse error
-    }
-    throw formatApiError(response.status, message, model);
-  }
-
-  if (!response.body) {
-    throw new Error("翻译流式响应为空");
-  }
-
-  const emit = (update: TranslationStreamUpdate) => {
+  const emit = (update: { reasoning: string; content: string }) => {
     options.onDelta?.({
       reasoning: update.reasoning,
       content: restoreSegments(update.content, segments),
     });
   };
 
-  const result = await readStreamContent(response.body, emit);
+  const result = await streamChatCompletion({
+    apiKey: options.apiKey,
+    model,
+    messages: [
+      { role: "system", content: buildSystemPrompt(languageLabel) },
+      { role: "user", content: buildUserMessage(protectedText, languageLabel) },
+    ],
+    temperature: 0.3,
+    enableThinking: false,
+    emptyBodyError: "翻译流式响应为空",
+    modelLabel: "翻译模型",
+    onDelta: emit,
+  });
+
   const content = restoreSegments(result.content.trim(), segments);
   if (!content && !result.reasoning.trim()) {
     throw new Error("翻译结果为空");

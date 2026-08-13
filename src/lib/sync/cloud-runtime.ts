@@ -17,7 +17,3 @@ export async function deactivateCloudModeToLocal() {
   await getDb().open();
   await dexieImportExportRepository.importBundle(bundle, "overwrite");
 }
-
-export function deactivateCloudRuntime() {
-  setDataSourceMode("local");
-}

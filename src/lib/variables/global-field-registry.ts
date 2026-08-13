@@ -41,13 +41,6 @@ export async function resolveFieldsForKeys(keys: string[]): Promise<Record<strin
   return fields;
 }
 
-export function isSameFieldDefinition(
-  a: VariableFieldDefinition,
-  b: VariableFieldDefinition,
-): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 export async function getOrCreateDefaultTemplate(): Promise<VariableSchema> {
   const templates = await schemaRepository.getTemplates();
   const existing = templates.find((schema) => schema.name === DEFAULT_GLOBAL_TEMPLATE_NAME);

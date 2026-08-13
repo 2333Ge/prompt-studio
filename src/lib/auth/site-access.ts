@@ -53,3 +53,14 @@ export async function verifySitePassword(password: string): Promise<boolean> {
   if (!expectedPassword) return true;
   return timingSafeEqual(password, expectedPassword);
 }
+
+export function siteAccessCookieOptions(maxAge: number) {
+  return {
+    name: SITE_ACCESS_COOKIE,
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge,
+  };
+}

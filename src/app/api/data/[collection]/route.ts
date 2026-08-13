@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import { withSiteAccess } from "@/lib/auth/server";
-import { isSyncCollection, type SyncCollection } from "@/lib/sync/collections";
+import {
+  jsonError,
+  jsonServerError,
+  parseJsonBody,
+  requireSyncDbConfigured,
+  resolveSyncCollection,
+} from "@/lib/api/http";
+import type { SyncCollection } from "@/lib/sync/collections";
 import {
   cascadeDeleteEntity,
   getEntity,
-  isSyncDbConfigured,
   listEntities,
   upsertEntity,
 } from "@/lib/sync/db";
@@ -13,23 +19,25 @@ export const runtime = "nodejs";
 
 type RouteContext = { params: Promise<{ collection: string }> };
 
-export const GET = withSiteAccess(async (request: Request, context: RouteContext) => {
-  if (!isSyncDbConfigured()) {
-    return NextResponse.json({ error: "Database sync is not configured" }, { status: 503 });
-  }
+async function resolveConfiguredCollection(
+  context: RouteContext,
+): Promise<{ ok: true; collection: SyncCollection } | { ok: false; response: NextResponse }> {
+  const syncError = requireSyncDbConfigured();
+  if (syncError) return { ok: false, response: syncError };
+  return resolveSyncCollection(context.params);
+}
 
-  const { collection: raw } = await context.params;
-  if (!isSyncCollection(raw)) {
-    return NextResponse.json({ error: "Unknown collection" }, { status: 404 });
-  }
-  const collection: SyncCollection = raw;
+export const GET = withSiteAccess(async (request: Request, context: RouteContext) => {
+  const resolved = await resolveConfiguredCollection(context);
+  if (!resolved.ok) return resolved.response;
+  const { collection } = resolved;
 
   try {
     const url = new URL(request.url);
     const id = url.searchParams.get("id");
     if (id) {
       const item = await getEntity(collection, id);
-      if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      if (!item) return jsonError("Not found", 404);
       return NextResponse.json({ item });
     }
 
@@ -47,28 +55,18 @@ export const GET = withSiteAccess(async (request: Request, context: RouteContext
 
     return NextResponse.json({ items });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "List failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonServerError(error, "List failed");
   }
 });
 
 export const PUT = withSiteAccess(async (request: Request, context: RouteContext) => {
-  if (!isSyncDbConfigured()) {
-    return NextResponse.json({ error: "Database sync is not configured" }, { status: 503 });
-  }
+  const resolved = await resolveConfiguredCollection(context);
+  if (!resolved.ok) return resolved.response;
+  const { collection } = resolved;
 
-  const { collection: raw } = await context.params;
-  if (!isSyncCollection(raw)) {
-    return NextResponse.json({ error: "Unknown collection" }, { status: 404 });
-  }
-  const collection: SyncCollection = raw;
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body;
 
   const item =
     body && typeof body === "object" && "item" in body
@@ -76,39 +74,31 @@ export const PUT = withSiteAccess(async (request: Request, context: RouteContext
       : body;
 
   if (!item || typeof item !== "object" || typeof (item as { id: unknown }).id !== "string") {
-    return NextResponse.json({ error: "Body must be an entity with string id" }, { status: 400 });
+    return jsonError("Body must be an entity with string id", 400);
   }
 
   try {
     const { updatedAt } = await upsertEntity(collection, item as { id: string });
     return NextResponse.json({ item, updatedAt });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Upsert failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonServerError(error, "Upsert failed");
   }
 });
 
 export const DELETE = withSiteAccess(async (request: Request, context: RouteContext) => {
-  if (!isSyncDbConfigured()) {
-    return NextResponse.json({ error: "Database sync is not configured" }, { status: 503 });
-  }
-
-  const { collection: raw } = await context.params;
-  if (!isSyncCollection(raw)) {
-    return NextResponse.json({ error: "Unknown collection" }, { status: 404 });
-  }
-  const collection: SyncCollection = raw;
+  const resolved = await resolveConfiguredCollection(context);
+  if (!resolved.ok) return resolved.response;
+  const { collection } = resolved;
 
   const id = new URL(request.url).searchParams.get("id");
   if (!id) {
-    return NextResponse.json({ error: "Missing id" }, { status: 400 });
+    return jsonError("Missing id", 400);
   }
 
   try {
     await cascadeDeleteEntity(collection, id);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Delete failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonServerError(error, "Delete failed");
   }
 });

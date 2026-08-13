@@ -1,6 +1,4 @@
 import { flattenTagName } from "@/lib/db/migrate-tags";
-import { sanitizeTagStyle } from "@/lib/tag-style";
-import { extractImageUrls, mergeImageUrls } from "@/lib/storage/media-adapter";
 import {
   deleteCollectionItem,
   getCollectionItem,
@@ -22,6 +20,7 @@ import type {
   VariableFieldDefinition,
   VariableSchema,
 } from "@/types";
+import { findGlobalField } from "@/lib/variables/global-field-registry";
 import type {
   CategoryRepository,
   ImportExportRepository,
@@ -31,47 +30,22 @@ import type {
   TagRepository,
   VersionRepository,
 } from "./interfaces";
-
-const now = () => new Date().toISOString();
-
-function matchesSearch(prompt: PromptWithRelations, search: string): boolean {
-  const keyword = search.toLowerCase();
-  return (
-    prompt.title.toLowerCase().includes(keyword) ||
-    prompt.notes.toLowerCase().includes(keyword) ||
-    prompt.content.toLowerCase().includes(keyword) ||
-    prompt.tags.some((tag) => tag.name.toLowerCase().includes(keyword))
-  );
-}
-
-function compareTitles(left: string, right: string, sortOrder: "asc" | "desc"): number {
-  const result = left.localeCompare(right, "zh-CN", { numeric: true, sensitivity: "base" });
-  return sortOrder === "asc" ? result : -result;
-}
-
-function sortPrompts(prompts: PromptWithRelations[], options?: PromptQueryOptions): PromptWithRelations[] {
-  const sortBy = options?.sortBy ?? "updatedAt";
-  const sortOrder = options?.sortOrder ?? "desc";
-
-  return [...prompts].sort((a, b) => {
-    const left = a[sortBy];
-    const right = b[sortBy];
-
-    if (left == null && right == null) return 0;
-    if (left == null) return 1;
-    if (right == null) return -1;
-
-    if (typeof left === "string" && typeof right === "string") {
-      return compareTitles(left, right, sortOrder);
-    }
-
-    if (typeof left === "number" && typeof right === "number") {
-      return sortOrder === "asc" ? left - right : right - left;
-    }
-
-    return 0;
-  });
-}
+import {
+  buildCategory,
+  buildPrompt,
+  buildResult,
+  buildSchema,
+  buildTag,
+  buildVersion,
+  coversFromResults,
+  duplicatePromptFields,
+  filterAndSortPrompts,
+  findCategoryByName,
+  findTagByName,
+  nowIso,
+  prepareTagUpdate,
+  requireCategoryName,
+} from "./shared";
 
 async function hydratePrompt(
   prompt: Prompt,
@@ -136,53 +110,12 @@ export class HttpPromptRepository implements PromptRepository {
       schemas: new Map(schemas.map((schema) => [schema.id, schema])),
     };
 
-    let hydrated = await Promise.all(prompts.map((prompt) => hydratePrompt(prompt, caches)));
-
-    if (options.categoryId) {
-      hydrated = hydrated.filter((prompt) => prompt.categoryId === options.categoryId);
-    }
-    if (options.tagIds?.length) {
-      hydrated = hydrated.filter((prompt) =>
-        options.tagIds!.every((tagId) => prompt.tags.some((tag) => tag.id === tagId)),
-      );
-    }
-    if (options.isFavorite) {
-      hydrated = hydrated.filter((prompt) => prompt.isFavorite);
-    }
-    if (options.privateFilter === "private") {
-      hydrated = hydrated.filter((prompt) => prompt.isPrivate);
-    } else if (options.privateFilter === "public") {
-      hydrated = hydrated.filter((prompt) => !prompt.isPrivate);
-    }
-    if (options.minRating) {
-      hydrated = hydrated.filter((prompt) => prompt.rating >= (options.minRating ?? 0));
-    }
-    if (options.search) {
-      hydrated = hydrated.filter((prompt) => matchesSearch(prompt, options.search!));
-    }
-
-    return sortPrompts(hydrated, options);
+    const hydrated = await Promise.all(prompts.map((prompt) => hydratePrompt(prompt, caches)));
+    return filterAndSortPrompts(hydrated, options);
   }
 
   async create(input: Partial<Prompt> & Pick<Prompt, "title">): Promise<PromptWithRelations> {
-    const timestamp = now();
-    const prompt: Prompt = {
-      id: generateId(),
-      title: input.title,
-      content: input.content ?? "",
-      notes: input.notes ?? "",
-      categoryId: input.categoryId ?? null,
-      rating: input.rating ?? 0,
-      isFavorite: input.isFavorite ?? false,
-      isPrivate: input.isPrivate ?? false,
-      schemaId: input.schemaId ?? null,
-      currentVersionId: null,
-      mediaRefs: input.mediaRefs ?? [],
-      variableValues: input.variableValues ?? {},
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      lastUsedAt: null,
-    };
+    const prompt = buildPrompt(input);
     await upsertCollectionItem("prompts", prompt);
     return hydratePrompt(prompt);
   }
@@ -190,7 +123,7 @@ export class HttpPromptRepository implements PromptRepository {
   async update(id: string, input: Partial<Prompt>): Promise<PromptWithRelations> {
     const existing = await getCollectionItem<Prompt>("prompts", id);
     if (!existing) throw new Error("Prompt not found");
-    const updated: Prompt = { ...existing, ...input, id, updatedAt: now() };
+    const updated: Prompt = { ...existing, ...input, id, updatedAt: nowIso() };
     await upsertCollectionItem("prompts", updated);
     return hydratePrompt(updated);
   }
@@ -209,18 +142,7 @@ export class HttpPromptRepository implements PromptRepository {
       schemaId = cloned.id;
     }
 
-    const duplicate = await this.create({
-      title: `${source.title} (副本)`,
-      content: source.content,
-      notes: source.notes,
-      categoryId: source.categoryId,
-      rating: source.rating,
-      isFavorite: source.isFavorite,
-      isPrivate: source.isPrivate,
-      schemaId,
-      variableValues: { ...(source.variableValues ?? {}) },
-    });
-
+    const duplicate = await this.create(duplicatePromptFields(source, schemaId));
     await this.setTags(
       duplicate.id,
       source.tags.map((tag) => tag.id),
@@ -240,7 +162,7 @@ export class HttpPromptRepository implements PromptRepository {
   }
 
   async touchLastUsed(id: string): Promise<void> {
-    await this.update(id, { lastUsedAt: now() });
+    await this.update(id, { lastUsedAt: nowIso() });
   }
 }
 
@@ -251,13 +173,7 @@ export class HttpCategoryRepository implements CategoryRepository {
   }
 
   async create(name: string): Promise<Category> {
-    const timestamp = now();
-    const category: Category = {
-      id: generateId(),
-      name,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
+    const category = buildCategory(name);
     await upsertCollectionItem("categories", category);
     return category;
   }
@@ -265,7 +181,7 @@ export class HttpCategoryRepository implements CategoryRepository {
   async update(id: string, name: string): Promise<Category> {
     const existing = await getCollectionItem<Category>("categories", id);
     if (!existing) throw new Error("Category not found");
-    const updated = { ...existing, name, updatedAt: now() };
+    const updated = { ...existing, name, updatedAt: nowIso() };
     await upsertCollectionItem("categories", updated);
     return updated;
   }
@@ -275,11 +191,8 @@ export class HttpCategoryRepository implements CategoryRepository {
   }
 
   async findOrCreate(name: string): Promise<Category> {
-    const trimmed = name.trim();
-    if (!trimmed) throw new Error("Category name required");
-    const found = (await this.getAll()).find(
-      (category) => category.name.toLowerCase() === trimmed.toLowerCase(),
-    );
+    const trimmed = requireCategoryName(name);
+    const found = findCategoryByName(await this.getAll(), trimmed);
     if (found) return found;
     return this.create(trimmed);
   }
@@ -296,8 +209,7 @@ export class HttpTagRepository implements TagRepository {
   }
 
   async create(name: string): Promise<Tag> {
-    const flatName = flattenTagName(name.trim());
-    const tag: Tag = { id: generateId(), name: flatName, createdAt: now() };
+    const tag = buildTag(name);
     await upsertCollectionItem("tags", tag);
     return tag;
   }
@@ -306,24 +218,7 @@ export class HttpTagRepository implements TagRepository {
     const existing = await getCollectionItem<Tag>("tags", id);
     if (!existing) throw new Error("Tag not found");
 
-    const next: Tag = { ...existing, updatedAt: now() };
-
-    if (input.name !== undefined) {
-      const flatName = flattenTagName(input.name.trim());
-      if (!flatName) throw new Error("Tag name cannot be empty");
-      const duplicate = (await this.getAll()).find(
-        (tag) => tag.id !== id && tag.name.toLowerCase() === flatName.toLowerCase(),
-      );
-      if (duplicate) throw new Error("Tag name already exists");
-      next.name = flatName;
-    }
-
-    if (input.style !== undefined) {
-      const sanitized = sanitizeTagStyle(input.style);
-      if (sanitized) next.style = sanitized;
-      else delete next.style;
-    }
-
+    const next = prepareTagUpdate(existing, input, await this.getAll());
     await upsertCollectionItem("tags", next);
     return next;
   }
@@ -339,7 +234,7 @@ export class HttpTagRepository implements TagRepository {
     for (const rawName of names) {
       const name = flattenTagName(rawName.trim());
       if (!name) continue;
-      const found = existing.find((tag) => tag.name.toLowerCase() === name.toLowerCase());
+      const found = findTagByName(existing, name);
       if (found) {
         results.push(found);
       } else {
@@ -360,7 +255,7 @@ export class HttpVersionRepository implements VersionRepository {
   }
 
   async create(input: Omit<PromptVersion, "id" | "createdAt">): Promise<PromptVersion> {
-    const version: PromptVersion = { ...input, id: generateId(), createdAt: now() };
+    const version = buildVersion(input);
     await upsertCollectionItem("versions", version);
     return version;
   }
@@ -387,7 +282,7 @@ export class HttpResultRepository implements ResultRepository {
   }
 
   async create(input: Omit<PromptResult, "id" | "createdAt">): Promise<PromptResult> {
-    const result: PromptResult = { ...input, id: generateId(), createdAt: now() };
+    const result = buildResult(input);
     await upsertCollectionItem("results", result);
     return result;
   }
@@ -402,15 +297,7 @@ export class HttpResultRepository implements ResultRepository {
     const rows = (await listCollection<PromptResult>("results"))
       .filter((row) => idSet.has(row.promptId))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
-    const covers: Record<string, string[]> = {};
-    for (const row of rows) {
-      const current = covers[row.promptId] ?? [];
-      if (current.length >= 3) continue;
-      const next = mergeImageUrls(current, row.imageUrls, extractImageUrls(row.content)).slice(0, 3);
-      if (next.length > 0) covers[row.promptId] = next;
-    }
-    return covers;
+    return coversFromResults(rows);
   }
 }
 
@@ -431,27 +318,13 @@ export class HttpSchemaRepository implements SchemaRepository {
   async findTemplateByFieldKey(
     key: string,
   ): Promise<{ schema: VariableSchema; definition: VariableFieldDefinition } | null> {
-    const templates = await this.getTemplates();
-    for (const schema of templates) {
-      if (key in schema.fields) {
-        return { schema, definition: schema.fields[key] };
-      }
-    }
-    return null;
+    return findGlobalField(key);
   }
 
   async create(
     input: Pick<VariableSchema, "name" | "fields"> & Partial<Pick<VariableSchema, "isTemplate">>,
   ): Promise<VariableSchema> {
-    const timestamp = now();
-    const schema: VariableSchema = {
-      id: generateId(),
-      name: input.name,
-      fields: input.fields,
-      isTemplate: input.isTemplate ?? false,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
+    const schema = buildSchema(input);
     await upsertCollectionItem("variableSchemas", schema);
     return schema;
   }
@@ -462,7 +335,7 @@ export class HttpSchemaRepository implements SchemaRepository {
   ): Promise<VariableSchema> {
     const existing = await getCollectionItem<VariableSchema>("variableSchemas", id);
     if (!existing) throw new Error("Schema not found");
-    const updated = { ...existing, ...input, updatedAt: now() };
+    const updated = { ...existing, ...input, updatedAt: nowIso() };
     await upsertCollectionItem("variableSchemas", updated);
     return updated;
   }
@@ -498,7 +371,7 @@ export class HttpImportExportRepository implements ImportExportRepository {
     const ids = new Set(prompts.map((prompt) => prompt.id));
     return {
       version: 2,
-      exportedAt: now(),
+      exportedAt: nowIso(),
       prompts,
       categories,
       tags,
@@ -530,7 +403,10 @@ export class HttpImportExportRepository implements ImportExportRepository {
     let imported = 0;
     let skipped = 0;
 
-    const upsert = async <T extends { id: string }>(collection: Parameters<typeof upsertCollectionItem>[0], item: T) => {
+    const upsert = async <T extends { id: string }>(
+      collection: Parameters<typeof upsertCollectionItem>[0],
+      item: T,
+    ) => {
       const existing = await getCollectionItem(collection, item.id);
       if (existing && strategy === "skip") {
         skipped += 1;
