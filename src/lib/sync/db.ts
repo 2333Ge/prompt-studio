@@ -3,12 +3,22 @@ import "server-only";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { emptyExportBundle, isExportBundle } from "@/lib/sync/bundle";
 import { SYNC_COLLECTIONS, type SyncCollection } from "@/lib/sync/collections";
+import {
+  collectionUsesRowCreatedAt,
+  collectionUsesRowTimestamp,
+  collectionUsesRowUpdatedAt,
+  extractRowTimestamp,
+  sanitizeEntityForClient,
+  sanitizeEntityForStorage,
+} from "@/lib/sync/sanitize";
 import type { ExportBundle } from "@/types";
 
 export type { SyncCollection };
 export { isSyncCollection } from "@/lib/sync/collections";
 
-const SNAPSHOT_ID = "default";
+function toIso(value: string | Date): string {
+  return new Date(value).toISOString();
+}
 
 export function isSyncDbConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL?.trim());
@@ -41,14 +51,8 @@ export async function ensureSyncSchema(): Promise<void> {
         CREATE INDEX IF NOT EXISTS sync_entities_collection_updated_idx
         ON sync_entities (collection, updated_at DESC)
       `;
-      await sql`
-        CREATE TABLE IF NOT EXISTS sync_snapshots (
-          id TEXT PRIMARY KEY,
-          payload JSONB NOT NULL,
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `;
-      await migrateSnapshotIntoEntities(sql);
+      await sql`DROP TABLE IF EXISTS sync_snapshots`;
+      await slimExistingEntities(sql);
     })().catch((error) => {
       schemaReady = null;
       throw error;
@@ -57,18 +61,40 @@ export async function ensureSyncSchema(): Promise<void> {
   await schemaReady;
 }
 
-async function migrateSnapshotIntoEntities(sql: NeonQueryFunction<false, false>) {
-  const countRows = await sql`SELECT COUNT(*)::int AS count FROM sync_entities`;
-  const count = Number((countRows[0] as { count: number }).count ?? 0);
-  if (count > 0) return;
-
-  const rows = await sql`
-    SELECT payload FROM sync_snapshots WHERE id = ${SNAPSHOT_ID} LIMIT 1
-  `;
-  if (rows.length === 0) return;
-  const payload = (rows[0] as { payload: unknown }).payload;
-  if (!isExportBundle(payload)) return;
-  await replaceAllEntities(sql, payload);
+async function slimExistingEntities(sql: NeonQueryFunction<false, false>) {
+  const rows = await sql`SELECT collection, id, data, updated_at FROM sync_entities`;
+  for (const row of rows) {
+    const item = row as {
+      collection: SyncCollection;
+      id: string;
+      data: Record<string, unknown>;
+      updated_at: string | Date;
+    };
+    if (!SYNC_COLLECTIONS.includes(item.collection)) continue;
+    const raw = { ...item.data, id: item.id };
+    const stored = sanitizeEntityForStorage(item.collection, raw);
+    const before = JSON.stringify(item.data);
+    const after = JSON.stringify(stored);
+    const legacyCreatedAt =
+      collectionUsesRowCreatedAt(item.collection) && typeof item.data.createdAt === "string"
+        ? item.data.createdAt
+        : null;
+    if (before === after && !legacyCreatedAt) continue;
+    const data = JSON.stringify(stored);
+    if (legacyCreatedAt) {
+      await sql`
+        UPDATE sync_entities
+        SET data = ${data}::jsonb, updated_at = ${legacyCreatedAt}::timestamptz
+        WHERE collection = ${item.collection} AND id = ${item.id}
+      `;
+    } else {
+      await sql`
+        UPDATE sync_entities
+        SET data = ${data}::jsonb
+        WHERE collection = ${item.collection} AND id = ${item.id}
+      `;
+    }
+  }
 }
 
 async function replaceAllEntities(
@@ -77,15 +103,27 @@ async function replaceAllEntities(
 ) {
   await sql`DELETE FROM sync_entities`;
   for (const collection of SYNC_COLLECTIONS) {
-    const items = bundle[collection] as Array<{ id: string }>;
+    const items = bundle[collection] as unknown as Array<Record<string, unknown> & { id: string }>;
     for (const item of items) {
-      const data = JSON.stringify(item);
+      const stored = sanitizeEntityForStorage(collection, item);
+      const data = JSON.stringify(stored);
+      const fromBundle = extractRowTimestamp(collection, item);
+      const updatedAt = fromBundle ?? new Date().toISOString();
       await sql`
         INSERT INTO sync_entities (collection, id, data, updated_at)
-        VALUES (${collection}, ${item.id}, ${data}::jsonb, NOW())
+        VALUES (${collection}, ${item.id}, ${data}::jsonb, ${updatedAt}::timestamptz)
       `;
     }
   }
+}
+
+function hydrateRow<T extends { id: string }>(
+  collection: SyncCollection,
+  id: string,
+  data: Record<string, unknown>,
+  updatedAt: string | Date,
+): T {
+  return sanitizeEntityForClient(collection, { ...data, id }, toIso(updatedAt)) as T;
 }
 
 export async function listEntities<T extends { id: string }>(
@@ -94,11 +132,14 @@ export async function listEntities<T extends { id: string }>(
   await ensureSyncSchema();
   const sql = getSql();
   const rows = await sql`
-    SELECT data FROM sync_entities
+    SELECT id, data, updated_at FROM sync_entities
     WHERE collection = ${collection}
     ORDER BY updated_at DESC
   `;
-  return rows.map((row) => (row as { data: T }).data);
+  return rows.map((row) => {
+    const item = row as { id: string; data: Record<string, unknown>; updated_at: string | Date };
+    return hydrateRow<T>(collection, item.id, item.data, item.updated_at);
+  });
 }
 
 export async function getEntity<T extends { id: string }>(
@@ -108,12 +149,13 @@ export async function getEntity<T extends { id: string }>(
   await ensureSyncSchema();
   const sql = getSql();
   const rows = await sql`
-    SELECT data FROM sync_entities
+    SELECT id, data, updated_at FROM sync_entities
     WHERE collection = ${collection} AND id = ${id}
     LIMIT 1
   `;
   if (rows.length === 0) return null;
-  return (rows[0] as { data: T }).data;
+  const item = rows[0] as { id: string; data: Record<string, unknown>; updated_at: string | Date };
+  return hydrateRow<T>(collection, item.id, item.data, item.updated_at);
 }
 
 export async function upsertEntity<T extends { id: string }>(
@@ -122,17 +164,54 @@ export async function upsertEntity<T extends { id: string }>(
 ): Promise<{ updatedAt: string }> {
   await ensureSyncSchema();
   const sql = getSql();
-  const data = JSON.stringify(entity);
-  const rows = await sql`
-    INSERT INTO sync_entities (collection, id, data, updated_at)
-    VALUES (${collection}, ${entity.id}, ${data}::jsonb, NOW())
-    ON CONFLICT (collection, id) DO UPDATE
-      SET data = EXCLUDED.data,
-          updated_at = NOW()
-    RETURNING updated_at
-  `;
+  const raw = entity as unknown as Record<string, unknown> & { id: string };
+  const stored = sanitizeEntityForStorage(collection, raw);
+  const data = JSON.stringify(stored);
+  const preferred = collectionUsesRowTimestamp(collection)
+    ? extractRowTimestamp(collection, raw)
+    : null;
+
+  let rows: Record<string, unknown>[];
+  if (collectionUsesRowUpdatedAt(collection) && preferred) {
+    rows = await sql`
+      INSERT INTO sync_entities (collection, id, data, updated_at)
+      VALUES (${collection}, ${entity.id}, ${data}::jsonb, ${preferred}::timestamptz)
+      ON CONFLICT (collection, id) DO UPDATE
+        SET data = EXCLUDED.data,
+            updated_at = ${preferred}::timestamptz
+      RETURNING updated_at
+    `;
+  } else if (collectionUsesRowCreatedAt(collection)) {
+    // Append-only: keep original updated_at on conflict (acts as createdAt).
+    const insertAt = preferred ?? new Date().toISOString();
+    rows = await sql`
+      INSERT INTO sync_entities (collection, id, data, updated_at)
+      VALUES (${collection}, ${entity.id}, ${data}::jsonb, ${insertAt}::timestamptz)
+      ON CONFLICT (collection, id) DO UPDATE
+        SET data = EXCLUDED.data
+      RETURNING updated_at
+    `;
+  } else if (preferred) {
+    rows = await sql`
+      INSERT INTO sync_entities (collection, id, data, updated_at)
+      VALUES (${collection}, ${entity.id}, ${data}::jsonb, ${preferred}::timestamptz)
+      ON CONFLICT (collection, id) DO UPDATE
+        SET data = EXCLUDED.data,
+            updated_at = ${preferred}::timestamptz
+      RETURNING updated_at
+    `;
+  } else {
+    rows = await sql`
+      INSERT INTO sync_entities (collection, id, data, updated_at)
+      VALUES (${collection}, ${entity.id}, ${data}::jsonb, NOW())
+      ON CONFLICT (collection, id) DO UPDATE
+        SET data = EXCLUDED.data,
+            updated_at = NOW()
+      RETURNING updated_at
+    `;
+  }
   const updatedAt = (rows[0] as { updated_at: string | Date }).updated_at;
-  return { updatedAt: new Date(updatedAt).toISOString() };
+  return { updatedAt: toIso(updatedAt) };
 }
 
 export async function deleteEntity(collection: SyncCollection, id: string): Promise<void> {
@@ -183,17 +262,9 @@ export async function importExportBundle(bundle: ExportBundle): Promise<{ update
   await ensureSyncSchema();
   const sql = getSql();
   await replaceAllEntities(sql, bundle);
-  const payload = JSON.stringify(bundle);
-  const rows = await sql`
-    INSERT INTO sync_snapshots (id, payload, updated_at)
-    VALUES (${SNAPSHOT_ID}, ${payload}::jsonb, NOW())
-    ON CONFLICT (id) DO UPDATE
-      SET payload = EXCLUDED.payload,
-          updated_at = NOW()
-    RETURNING updated_at
-  `;
-  const updatedAt = (rows[0] as { updated_at: string | Date }).updated_at;
-  return { updatedAt: new Date(updatedAt).toISOString() };
+  const rows = await sql`SELECT MAX(updated_at) AS updated_at FROM sync_entities`;
+  const raw = (rows[0] as { updated_at: string | Date | null }).updated_at;
+  return { updatedAt: raw ? toIso(raw) : new Date().toISOString() };
 }
 
 export async function exportAllEntities(): Promise<{
@@ -210,7 +281,7 @@ export async function exportAllEntities(): Promise<{
   const raw = (rows[0] as { updated_at: string | Date | null }).updated_at;
   return {
     bundle,
-    updatedAt: raw ? new Date(raw).toISOString() : null,
+    updatedAt: raw ? toIso(raw) : null,
   };
 }
 
@@ -234,7 +305,7 @@ export async function getSyncStatusCounts(): Promise<{
   for (const row of rows) {
     const item = row as { collection: string; count: number; updated_at: string | Date };
     counts[item.collection] = item.count;
-    const ts = new Date(item.updated_at).toISOString();
+    const ts = toIso(item.updated_at);
     if (!updatedAt || ts > updatedAt) updatedAt = ts;
   }
   return {

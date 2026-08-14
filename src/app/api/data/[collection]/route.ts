@@ -79,7 +79,8 @@ export const PUT = withSiteAccess(async (request: Request, context: RouteContext
 
   try {
     const { updatedAt } = await upsertEntity(collection, item as { id: string });
-    return NextResponse.json({ item, updatedAt });
+    const saved = await getEntity(collection, (item as { id: string }).id);
+    return NextResponse.json({ item: saved ?? item, updatedAt });
   } catch (error) {
     return jsonServerError(error, "Upsert failed");
   }

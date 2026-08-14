@@ -15,7 +15,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { PanelListSkeleton } from "@/components/loading/skeletons";
 import { promptRepository, schemaRepository, versionRepository } from "@/lib/repositories";
 import { formatVersionDate } from "@/lib/utils";
-import type { PromptVersion } from "@/types";
+import { createDefaultField, parseVariables } from "@/lib/variables/parser";
+import type { PromptVersion, VariableFieldDefinition } from "@/types";
 
 const MonacoDiffEditor = dynamic(() => import("@/components/prompt/monaco-diff-editor"), { ssr: false });
 
@@ -57,27 +58,32 @@ export function VersionPanel({ promptId, currentContent, onRollback }: VersionPa
     setRollingBackId(version.id);
 
     try {
-      let schemaId: string | null = null;
-      if (version.schemaSnapshot && version.schemaSnapshot !== "{}") {
-        try {
-          const fields = JSON.parse(version.schemaSnapshot) as Record<string, import("@/types").VariableFieldDefinition>;
-          const prompt = await promptRepository.getById(promptId, true);
-          if (prompt?.schema) {
-            await schemaRepository.update(prompt.schema.id, { fields });
-            schemaId = prompt.schema.id;
-          } else {
-            const schema = await schemaRepository.create({
-              name: `${prompt?.title ?? "Prompt"} Schema`,
-              fields,
-            });
-            schemaId = schema.id;
-          }
-        } catch {
-          // ignore invalid schema snapshot
+      const keys = parseVariables(version.content);
+      if (keys.length === 0) {
+        await promptRepository.update(promptId, { content: version.content });
+      } else {
+        const prompt = await promptRepository.getById(promptId, true);
+        const currentFields = prompt?.schema?.fields ?? {};
+        const fields: Record<string, VariableFieldDefinition> = {};
+        for (const name of keys) {
+          const existing = currentFields[name];
+          fields[name] = existing?.type ? existing : createDefaultField(name);
         }
+
+        let schemaId: string;
+        if (prompt?.schema) {
+          await schemaRepository.update(prompt.schema.id, { fields });
+          schemaId = prompt.schema.id;
+        } else {
+          const schema = await schemaRepository.create({
+            name: `${prompt?.title ?? "Prompt"} Schema`,
+            fields,
+          });
+          schemaId = schema.id;
+        }
+        await promptRepository.update(promptId, { content: version.content, schemaId });
       }
 
-      await promptRepository.update(promptId, { content: version.content, schemaId });
       onRollback(version.content);
       await refresh();
     } finally {

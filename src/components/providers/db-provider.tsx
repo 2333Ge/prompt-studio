@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +11,11 @@ import { migrateFlatTagNames } from "@/lib/db/migrate-tags";
 import { setDataSourceMode } from "@/lib/repositories/active";
 import { seedIfEmpty } from "@/lib/seed";
 import { useSettingsStore } from "@/lib/stores";
-import { activateCloudMode, setCloudAuthHandler } from "@/lib/sync/cloud-runtime";
+import {
+  activateCloudMode,
+  setCloudAuthHandler,
+  switchToOfflineLocal,
+} from "@/lib/sync/cloud-runtime";
 import { fetchDataStatus } from "@/lib/sync/client";
 import { toast } from "sonner";
 
@@ -33,12 +37,30 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
   const [cloudBoot, setCloudBoot] = useState(false);
   const [password, setPassword] = useState("");
   const [unlockBusy, setUnlockBusy] = useState(false);
+  const [offlineBusy, setOfflineBusy] = useState(false);
+  const switchingOffline = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
 
     setCloudAuthHandler(() => {
-      toast.error("接口认证失效，请到设置重新解锁");
+      if (switchingOffline.current) return;
+      toast.error("接口认证失效", {
+        description: "可到设置重新解锁，或切换到本地模式继续使用（本机数据可能不是最新）",
+        duration: 12000,
+        action: {
+          label: "切换到本地",
+          onClick: () => {
+            if (switchingOffline.current) return;
+            switchingOffline.current = true;
+            toast.message("正在切换到本地模式…");
+            void switchToOfflineLocal().catch((error) => {
+              switchingOffline.current = false;
+              toast.error(error instanceof Error ? error.message : "切换失败");
+            });
+          },
+        },
+      });
     });
 
     const boot = async () => {
@@ -111,6 +133,17 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const handleUseLocalOffline = async () => {
+    setOfflineBusy(true);
+    try {
+      toast.message("正在切换到本地模式…");
+      await switchToOfflineLocal();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "切换失败");
+      setOfflineBusy(false);
+    }
+  };
+
   if (bootError) {
     return (
       <div className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
@@ -130,10 +163,21 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
                 placeholder="SITE_ACCESS_PASSWORD"
               />
             </div>
-            <Button disabled={unlockBusy} onClick={() => void handleUnlockAndRetry()}>
+            <Button disabled={unlockBusy || offlineBusy} onClick={() => void handleUnlockAndRetry()}>
               {unlockBusy ? <Spinner /> : null}
               {unlockBusy ? "解锁中…" : "解锁并进入云端"}
             </Button>
+            <Button
+              variant="outline"
+              disabled={unlockBusy || offlineBusy}
+              onClick={() => void handleUseLocalOffline()}
+            >
+              {offlineBusy ? <Spinner /> : null}
+              {offlineBusy ? "切换中…" : "使用本地数据继续"}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              本地模式不读写云端；若长期只用云端，本机数据可能为空或不是最新。
+            </p>
           </div>
         ) : null}
       </div>

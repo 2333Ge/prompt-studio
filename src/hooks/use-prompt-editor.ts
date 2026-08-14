@@ -12,7 +12,12 @@ import { usePromptEditorStore } from "@/lib/stores/prompt-editor-store";
 import { useUIStore } from "@/lib/stores";
 import { toast } from "sonner";
 import { copyToClipboard, deepEqual } from "@/lib/utils";
-import { fillTemplate, parseVariables, buildVariablePlaceholder } from "@/lib/variables/parser";
+import {
+  fillTemplate,
+  parseVariables,
+  pickVariableValues,
+  buildVariablePlaceholder,
+} from "@/lib/variables/parser";
 import { resolveFieldsForKeys } from "@/lib/variables/global-field-registry";
 import type { Category, Tag, VariableFieldDefinition } from "@/types";
 import { usePrompt } from "./use-prompts";
@@ -47,7 +52,7 @@ function initialVariableValues(
   saved: Record<string, unknown> | undefined,
   schemaFields: Record<string, VariableFieldDefinition> | null | undefined,
 ): Record<string, unknown> {
-  const values = { ...(saved ?? {}) };
+  const values = pickVariableValues(content, saved);
   for (const key of parseVariables(content)) {
     if (key in values) continue;
     const fallback = schemaFields?.[key]?.default;
@@ -73,7 +78,6 @@ export function usePromptEditor(promptId: string) {
     newCategoryName,
     selectedTagIds,
     newTagNames,
-    rating,
     isFavorite,
     isPrivate,
     draftFields,
@@ -92,7 +96,6 @@ export function usePromptEditor(promptId: string) {
     setNewCategoryName,
     setSelectedTagIds,
     setNewTagNames,
-    setRating,
     toggleFavorite,
     togglePrivate,
     setDraftFields,
@@ -186,6 +189,19 @@ export function usePromptEditor(promptId: string) {
   }, [parsedVariables, prompt?.schema?.fields, setDraftFields]);
 
   useEffect(() => {
+    setVariableValues((current) => {
+      const next = pickVariableValues(content, current);
+      if (
+        Object.keys(next).length === Object.keys(current).length &&
+        Object.keys(next).every((key) => Object.is(next[key], current[key]))
+      ) {
+        return current;
+      }
+      return next;
+    });
+  }, [content, setVariableValues]);
+
+  useEffect(() => {
     const prevSet = new Set(prevParsedVariablesRef.current);
     const newlyAdded = parsedVariables.filter((name) => !prevSet.has(name));
     // 首次解析时自动补默认值，不算用户修改
@@ -241,7 +257,6 @@ export function usePromptEditor(promptId: string) {
     if (notes !== prompt.notes) return true;
     if (categoryId !== prompt.categoryId) return true;
     if (newCategoryName) return true;
-    if (rating !== prompt.rating) return true;
     if (isFavorite !== prompt.isFavorite) return true;
     if (isPrivate !== prompt.isPrivate) return true;
     if (currentTagIds !== savedTagIds) return true;
@@ -266,7 +281,6 @@ export function usePromptEditor(promptId: string) {
     notes,
     categoryId,
     newCategoryName,
-    rating,
     isFavorite,
     isPrivate,
     selectedTagIds,
@@ -296,15 +310,15 @@ export function usePromptEditor(promptId: string) {
         setCategoryId(category.id);
       }
 
+      const savedVariableValues = pickVariableValues(content, variableValues);
       await promptRepository.update(prompt.id, {
         title,
         content,
         notes,
         categoryId: finalCategoryId,
-        rating,
         isFavorite,
         isPrivate,
-        variableValues,
+        variableValues: savedVariableValues,
       });
 
       const existingTags = tags.filter((tag) => selectedTagIds.includes(tag.id));
@@ -317,7 +331,8 @@ export function usePromptEditor(promptId: string) {
         allTags.map((tag) => tag.id),
       );
       setNewTagNames([]);
-      setBaselineVariableValues(variableValues);
+      setVariableValues(savedVariableValues);
+      setBaselineVariableValues(savedVariableValues);
       setBaselineFields(draftFields);
       toast.success("已保存");
       await refresh();
@@ -332,7 +347,6 @@ export function usePromptEditor(promptId: string) {
     title,
     content,
     notes,
-    rating,
     isFavorite,
     isPrivate,
     variableValues,
@@ -343,6 +357,7 @@ export function usePromptEditor(promptId: string) {
     setNewCategoryName,
     setCategoryId,
     setNewTagNames,
+    setVariableValues,
     setBaselineFields,
     refresh,
   ]);
@@ -354,7 +369,6 @@ export function usePromptEditor(promptId: string) {
       const version = await versionRepository.create({
         promptId: prompt.id,
         content,
-        schemaSnapshot: JSON.stringify(draftFields),
         note: versionNote,
       });
       await promptRepository.update(prompt.id, {
@@ -371,7 +385,6 @@ export function usePromptEditor(promptId: string) {
     prompt,
     savingVersion,
     content,
-    draftFields,
     versionNote,
     setVersionDialogOpen,
     setVersionNote,
@@ -382,7 +395,6 @@ export function usePromptEditor(promptId: string) {
     async (text: string) => {
       if (!prompt) return;
       await copyToClipboard(text);
-      await promptRepository.touchLastUsed(prompt.id);
       toast.success("已复制");
     },
     [prompt],
@@ -447,7 +459,6 @@ export function usePromptEditor(promptId: string) {
     newCategoryName,
     selectedTagIds,
     newTagNames,
-    rating,
     isFavorite,
     isPrivate,
     draftFields,
@@ -464,7 +475,6 @@ export function usePromptEditor(promptId: string) {
     setNewCategoryName,
     setSelectedTagIds,
     setNewTagNames,
-    setRating,
     toggleFavorite,
     togglePrivate,
     setDraftFields,

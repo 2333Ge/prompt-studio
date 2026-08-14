@@ -5,6 +5,8 @@ import {
   listCollection,
   upsertCollectionItem,
 } from "@/lib/sync/client";
+import { type SyncCollection } from "@/lib/sync/collections";
+import { sanitizeEntityForClient } from "@/lib/sync/sanitize";
 import { generateId } from "@/lib/utils";
 import type {
   Category,
@@ -47,6 +49,15 @@ import {
   requireCategoryName,
 } from "./shared";
 
+function sanitizeLocalItem<T extends { id: string }>(
+  collection: SyncCollection,
+  item: T,
+): T {
+  return sanitizeEntityForClient(
+    collection,
+    item as unknown as Record<string, unknown> & { id: string },
+  ) as T;
+}
 async function hydratePrompt(
   prompt: Prompt,
   caches?: {
@@ -160,10 +171,6 @@ export class HttpPromptRepository implements PromptRepository {
       ),
     );
   }
-
-  async touchLastUsed(id: string): Promise<void> {
-    await this.update(id, { lastUsedAt: nowIso() });
-  }
 }
 
 export class HttpCategoryRepository implements CategoryRepository {
@@ -181,7 +188,7 @@ export class HttpCategoryRepository implements CategoryRepository {
   async update(id: string, name: string): Promise<Category> {
     const existing = await getCollectionItem<Category>("categories", id);
     if (!existing) throw new Error("Category not found");
-    const updated = { ...existing, name, updatedAt: nowIso() };
+    const updated = { ...existing, name };
     await upsertCollectionItem("categories", updated);
     return updated;
   }
@@ -439,13 +446,27 @@ export class HttpImportExportRepository implements ImportExportRepository {
       imported += 1;
     };
 
-    for (const category of bundle.categories) await upsert("categories", category);
-    for (const tag of bundle.tags) await upsert("tags", { ...tag, name: flattenTagName(tag.name) });
-    for (const schema of bundle.variableSchemas) await upsert("variableSchemas", schema);
-    for (const prompt of bundle.prompts) await upsert("prompts", prompt);
-    for (const promptTag of bundle.promptTags) await upsert("promptTags", promptTag);
-    for (const version of bundle.versions) await upsert("versions", version);
-    for (const result of bundle.results) await upsert("results", result);
+    for (const category of bundle.categories) {
+      await upsert("categories", sanitizeLocalItem("categories", category));
+    }
+    for (const tag of bundle.tags) {
+      await upsert("tags", sanitizeLocalItem("tags", { ...tag, name: flattenTagName(tag.name) }));
+    }
+    for (const schema of bundle.variableSchemas) {
+      await upsert("variableSchemas", sanitizeLocalItem("variableSchemas", schema));
+    }
+    for (const prompt of bundle.prompts) {
+      await upsert("prompts", sanitizeLocalItem("prompts", prompt));
+    }
+    for (const promptTag of bundle.promptTags) {
+      await upsert("promptTags", sanitizeLocalItem("promptTags", promptTag));
+    }
+    for (const version of bundle.versions) {
+      await upsert("versions", sanitizeLocalItem("versions", version));
+    }
+    for (const result of bundle.results) {
+      await upsert("results", sanitizeLocalItem("results", result));
+    }
 
     return { imported, skipped };
   }

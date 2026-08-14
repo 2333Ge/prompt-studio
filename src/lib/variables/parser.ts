@@ -15,6 +15,19 @@ export function parseVariables(content: string): string[] {
   return Array.from(names);
 }
 
+/** Keep only values whose keys appear as `{{var}}` in content. */
+export function pickVariableValues(
+  content: string,
+  values: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const source = values && typeof values === "object" ? values : {};
+  const result: Record<string, unknown> = {};
+  for (const key of parseVariables(content)) {
+    if (key in source) result[key] = source[key];
+  }
+  return result;
+}
+
 export function findMissingVariables(content: string, defined: string[]): string[] {
   const parsed = parseVariables(content);
   const definedSet = new Set(defined);

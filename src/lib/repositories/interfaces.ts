@@ -20,7 +20,6 @@ export interface PromptRepository {
   delete(id: string): Promise<void>;
   duplicate(id: string): Promise<PromptWithRelations>;
   setTags(promptId: string, tagIds: string[]): Promise<void>;
-  touchLastUsed(id: string): Promise<void>;
 }
 
 export interface CategoryRepository {

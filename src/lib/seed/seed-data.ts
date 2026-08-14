@@ -23,18 +23,13 @@ const SCHEMA_FIELDS = {
 export const SEED_BUNDLE: ExportBundle = {
   version: 2,
   exportedAt: T,
-  categories: [
-    { id: "seed-cat-image", name: "生图", createdAt: T, updatedAt: T },
-  ],
-  tags: [
-    { id: "seed-tag-chatgpt", name: "chatgpt", createdAt: T },
-  ],
+  categories: [{ id: "seed-cat-image", name: "生图" }],
+  tags: [{ id: "seed-tag-chatgpt", name: "chatgpt" }],
   variableSchemas: [
     {
       id: "seed-schema-selfie",
       name: "自拍场景",
       fields: SCHEMA_FIELDS,
-      createdAt: T,
       updatedAt: T,
     },
   ],
@@ -45,19 +40,15 @@ export const SEED_BUNDLE: ExportBundle = {
       content: PROMPT_CONTENT,
       notes: "随手自拍风格生图",
       categoryId: "seed-cat-image",
-      rating: 4,
       isFavorite: true,
       isPrivate: false,
       schemaId: "seed-schema-selfie",
       currentVersionId: "seed-ver-selfie-1",
-      mediaRefs: [],
       variableValues: {
         subject: "特朗普",
         companion: "高市早苗",
       },
-      createdAt: T,
       updatedAt: T,
-      lastUsedAt: null,
     },
   ],
   promptTags: [
@@ -68,7 +59,6 @@ export const SEED_BUNDLE: ExportBundle = {
       id: "seed-ver-selfie-1",
       promptId: "seed-prompt-selfie",
       content: PROMPT_CONTENT,
-      schemaSnapshot: JSON.stringify(SCHEMA_FIELDS),
       note: "初始版本，主角/旁边使用变量表单",
       createdAt: T,
     },

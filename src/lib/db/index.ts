@@ -54,6 +54,55 @@ export class PromptStudioDB extends Dexie {
       versions: "id, promptId, createdAt",
       results: "id, promptId, modelName, createdAt",
     });
+
+    this.version(4)
+      .stores({
+        prompts: "id, title, categoryId, isFavorite, isPrivate, updatedAt, schemaId, currentVersionId",
+        categories: "id, name",
+        tags: "id, name",
+        promptTags: "id, promptId, tagId, [promptId+tagId]",
+        variableSchemas: "id, name, updatedAt, isTemplate",
+        versions: "id, promptId, createdAt",
+        results: "id, promptId, modelName, createdAt",
+      })
+      .upgrade(async (tx) => {
+        const { sanitizeEntityForClient } = await import("@/lib/sync/sanitize");
+        const slim = async <T extends { id: string }>(
+          tableName:
+            | "prompts"
+            | "categories"
+            | "tags"
+            | "promptTags"
+            | "variableSchemas"
+            | "versions"
+            | "results",
+          collection:
+            | "prompts"
+            | "categories"
+            | "tags"
+            | "promptTags"
+            | "variableSchemas"
+            | "versions"
+            | "results",
+        ) => {
+          const table = tx.table(tableName);
+          const rows = await table.toArray();
+          for (const row of rows) {
+            const next = sanitizeEntityForClient(
+              collection,
+              row as Record<string, unknown> & { id: string },
+            );
+            await table.put(next);
+          }
+        };
+        await slim("prompts", "prompts");
+        await slim("categories", "categories");
+        await slim("tags", "tags");
+        await slim("promptTags", "promptTags");
+        await slim("variableSchemas", "variableSchemas");
+        await slim("versions", "versions");
+        await slim("results", "results");
+      });
   }
 }
 

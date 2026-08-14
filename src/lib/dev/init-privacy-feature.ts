@@ -18,15 +18,11 @@ export async function initPrivacyFeature(): Promise<{ passwordHash: string; prom
       content: "这是一条仅隐私模式下可见的示例 Prompt，用于开发测试。",
       notes: "DevTools 初始化隐私功能时写入",
       categoryId: null,
-      rating: 0,
       isFavorite: false,
       isPrivate: true,
       schemaId: null,
       currentVersionId: null,
-      mediaRefs: [],
-      createdAt: timestamp,
       updatedAt: timestamp,
-      lastUsedAt: null,
     });
     promptCreated = true;
   }

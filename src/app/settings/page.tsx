@@ -23,7 +23,11 @@ import {
 import { getDataSourceMode, importExportRepository } from "@/lib/repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
-import { activateCloudMode, deactivateCloudModeToLocal } from "@/lib/sync/cloud-runtime";
+import {
+  activateCloudMode,
+  deactivateCloudModeToLocal,
+  switchToOfflineLocal,
+} from "@/lib/sync/cloud-runtime";
 import { fetchDataStatus, importDataBundle, type DataStatus } from "@/lib/sync/client";
 import { bundleHasData, emptyExportBundle } from "@/lib/sync/bundle";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
@@ -195,7 +199,16 @@ export default function SettingsPage() {
     setCloudBusy(true);
     try {
       if (getDataSourceMode() === "cloud" || cloudDataEnabled) {
-        await deactivateCloudModeToLocal();
+        try {
+          await deactivateCloudModeToLocal();
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== "SITE_ACCESS_REQUIRED") {
+            throw error;
+          }
+          toast.message("无法从云端同步，改用本机已有数据…");
+          await switchToOfflineLocal();
+          return;
+        }
       }
       disableCloudData();
       toast.success("已关闭云端数据，改用本地数据库");
@@ -206,9 +219,23 @@ export default function SettingsPage() {
     }
   };
 
+  const handleFallbackOffline = async () => {
+    setCloudBusy(true);
+    try {
+      toast.message("正在切换到本地模式…");
+      await switchToOfflineLocal();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "切换失败");
+      setCloudBusy(false);
+    }
+  };
+
   const cloudActive = cloudDataEnabled || getDataSourceMode() === "cloud";
-  const showCloudCard =
+  const siteUnlocked =
     siteAccess !== null && (!siteAccess.protectionEnabled || siteAccess.unlocked);
+  const showCloudCard = siteUnlocked;
+  const showOfflineFallbackCard =
+    Boolean(siteAccess?.protectionEnabled && !siteAccess.unlocked && cloudActive);
 
   const snapshotSummary = (status: DataStatus) => {
     if (!statusHasData(status) && !status.updatedAt) return "尚无数据";
@@ -299,6 +326,33 @@ export default function SettingsPage() {
                 </Button>
               </div>
             )}
+          </CardContent>
+        </Card>
+      )}
+
+      {showOfflineFallbackCard && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Cloud className="h-4 w-4" />
+              云端数据（接口未解锁）
+            </CardTitle>
+            <CardDescription>
+              认证失效或已锁定时无法读写云端。可先解锁，或切换到本地 IndexedDB 继续使用。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              切换后不会从云端拉取最新数据；本机数据可能为空或不是最新。
+            </p>
+            <Button
+              variant="outline"
+              disabled={cloudBusy}
+              onClick={() => void handleFallbackOffline()}
+            >
+              {cloudBusy ? <Spinner /> : null}
+              {cloudBusy ? "切换中…" : "切换到本地模式"}
+            </Button>
           </CardContent>
         </Card>
       )}

@@ -202,7 +202,7 @@ export default function PromptsPage() {
             <Select
               value={query.sortBy ?? "updatedAt"}
               onValueChange={(value) => {
-                const sortBy = value as "updatedAt" | "lastUsedAt" | "rating" | "title";
+                const sortBy = value as "updatedAt" | "title";
                 setQuery({
                   sortBy,
                   sortOrder: sortBy === "title" ? "asc" : "desc",
@@ -214,8 +214,6 @@ export default function PromptsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="updatedAt">更新时间</SelectItem>
-                <SelectItem value="lastUsedAt">最近使用</SelectItem>
-                <SelectItem value="rating">评分</SelectItem>
                 <SelectItem value="title">标题</SelectItem>
               </SelectContent>
             </Select>
@@ -228,25 +226,6 @@ export default function PromptsPage() {
               checked={Boolean(query.isFavorite)}
               onCheckedChange={(checked) => setQuery({ isFavorite: checked || undefined })}
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label>最低评分</Label>
-            <Select
-              value={String(query.minRating ?? 0)}
-              onValueChange={(value) => setQuery({ minRating: Number(value) || undefined })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {[0, 1, 2, 3, 4, 5].map((rating) => (
-                  <SelectItem key={rating} value={String(rating)}>
-                    {rating === 0 ? "不限" : `${rating} 星及以上`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </div>
 
           {privacyModeEnabled && (
@@ -318,7 +297,6 @@ export default function PromptsPage() {
                       </div>
                       <p className="text-xs text-muted-foreground">
                         更新于 {formatDate(prompt.updatedAt)}
-                        {prompt.rating > 0 && ` · 评分 ${prompt.rating}`}
                       </p>
                     </div>
                   </div>

@@ -12,13 +12,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Spinner } from "@/components/ui/spinner";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -152,22 +145,6 @@ export default function PromptEditorPage() {
               newTagNames={editor.newTagNames}
               onNewTagNamesChange={editor.setNewTagNames}
             />
-
-            <Select
-              value={String(editor.rating)}
-              onValueChange={(value) => editor.setRating(Number(value))}
-            >
-              <SelectTrigger className="h-8 w-[100px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {[0, 1, 2, 3, 4, 5].map((value) => (
-                  <SelectItem key={value} value={String(value)}>
-                    {value === 0 ? "未评分" : `${value} 星`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
 
             {privacyModeEnabled && (
               <Button

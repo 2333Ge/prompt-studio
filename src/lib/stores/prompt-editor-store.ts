@@ -12,7 +12,6 @@ interface PromptEditorState {
   newCategoryName: string | null;
   selectedTagIds: string[];
   newTagNames: string[];
-  rating: number;
   isFavorite: boolean;
   isPrivate: boolean;
   draftFields: Record<string, VariableFieldDefinition>;
@@ -31,7 +30,6 @@ interface PromptEditorState {
   setNewCategoryName: (name: string | null) => void;
   setSelectedTagIds: (ids: string[]) => void;
   setNewTagNames: (names: string[]) => void;
-  setRating: (rating: number) => void;
   toggleFavorite: () => void;
   togglePrivate: () => void;
   setDraftFields: (
@@ -66,7 +64,6 @@ const initialState = {
   newCategoryName: null as string | null,
   selectedTagIds: [] as string[],
   newTagNames: [] as string[],
-  rating: 0,
   isFavorite: false,
   isPrivate: false,
   draftFields: {} as Record<string, VariableFieldDefinition>,
@@ -91,7 +88,6 @@ export const usePromptEditorStore = create<PromptEditorState>((set, get) => ({
       editorKey: get().editorKey + 1,
       selectedTagIds: prompt.tags.map((tag) => tag.id),
       newTagNames: [],
-      rating: prompt.rating,
       isFavorite: prompt.isFavorite,
       isPrivate: prompt.isPrivate,
       categoryId: prompt.categoryId,
@@ -107,7 +103,6 @@ export const usePromptEditorStore = create<PromptEditorState>((set, get) => ({
   setNewCategoryName: (newCategoryName) => set({ newCategoryName }),
   setSelectedTagIds: (selectedTagIds) => set({ selectedTagIds }),
   setNewTagNames: (newTagNames) => set({ newTagNames }),
-  setRating: (rating) => set({ rating }),
   toggleFavorite: () => set((state) => ({ isFavorite: !state.isFavorite })),
   togglePrivate: () => set((state) => ({ isPrivate: !state.isPrivate })),
   setDraftFields: (fieldsOrUpdater) =>

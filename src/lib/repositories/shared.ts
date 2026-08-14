@@ -49,10 +49,6 @@ export function sortPrompts(
       return compareTitles(left, right, sortOrder);
     }
 
-    if (typeof left === "number" && typeof right === "number") {
-      return sortOrder === "asc" ? left - right : right - left;
-    }
-
     return 0;
   });
 }
@@ -78,9 +74,6 @@ export function filterAndSortPrompts(
     result = result.filter((prompt) => prompt.isPrivate);
   } else if (options.privateFilter === "public") {
     result = result.filter((prompt) => !prompt.isPrivate);
-  }
-  if (options.minRating) {
-    result = result.filter((prompt) => prompt.rating >= (options.minRating ?? 0));
   }
   if (options.search) {
     result = result.filter((prompt) => matchesSearch(prompt, options.search!));
@@ -110,30 +103,24 @@ export function buildPrompt(
     content: input.content ?? "",
     notes: input.notes ?? "",
     categoryId: input.categoryId ?? null,
-    rating: input.rating ?? 0,
     isFavorite: input.isFavorite ?? false,
     isPrivate: input.isPrivate ?? false,
     schemaId: input.schemaId ?? null,
     currentVersionId: null,
-    mediaRefs: input.mediaRefs ?? [],
     variableValues: input.variableValues ?? {},
-    createdAt: timestamp,
     updatedAt: timestamp,
-    lastUsedAt: null,
   };
 }
 
-export function buildCategory(name: string, timestamp = nowIso()): Category {
+export function buildCategory(name: string): Category {
   return {
     id: generateId(),
     name,
-    createdAt: timestamp,
-    updatedAt: timestamp,
   };
 }
 
-export function buildTag(name: string, timestamp = nowIso()): Tag {
-  return { id: generateId(), name: flattenTagName(name.trim()), createdAt: timestamp };
+export function buildTag(name: string): Tag {
+  return { id: generateId(), name: flattenTagName(name.trim()) };
 }
 
 export function buildVersion(input: Omit<PromptVersion, "id" | "createdAt">): PromptVersion {
@@ -153,7 +140,6 @@ export function buildSchema(
     name: input.name,
     fields: input.fields,
     isTemplate: input.isTemplate ?? false,
-    createdAt: timestamp,
     updatedAt: timestamp,
   };
 }
@@ -163,7 +149,7 @@ export function prepareTagUpdate(
   input: Partial<Pick<Tag, "name" | "style">>,
   otherTags: Tag[],
 ): Tag {
-  const next: Tag = { ...existing, updatedAt: nowIso() };
+  const next: Tag = { ...existing };
 
   if (input.name !== undefined) {
     const flatName = flattenTagName(input.name.trim());
@@ -204,7 +190,6 @@ export function duplicatePromptFields(source: PromptWithRelations, schemaId: str
     content: source.content,
     notes: source.notes,
     categoryId: source.categoryId,
-    rating: source.rating,
     isFavorite: source.isFavorite,
     isPrivate: source.isPrivate,
     schemaId,

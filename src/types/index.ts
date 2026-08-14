@@ -28,15 +28,12 @@ export interface VariableSchema {
   name: string;
   fields: Record<string, VariableFieldDefinition>;
   isTemplate?: boolean;
-  createdAt: string;
   updatedAt: string;
 }
 
 export interface Category {
   id: string;
   name: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface TagStyle {
@@ -48,8 +45,6 @@ export interface TagStyle {
 export interface Tag {
   id: string;
   name: string;
-  createdAt: string;
-  updatedAt?: string;
   style?: TagStyle;
 }
 
@@ -65,24 +60,19 @@ export interface Prompt {
   content: string;
   notes: string;
   categoryId: string | null;
-  rating: number;
   isFavorite: boolean;
   isPrivate: boolean;
   schemaId: string | null;
   currentVersionId: string | null;
-  mediaRefs: string[];
   /** 变量面板中填写的测试值，按 prompt 持久化 */
   variableValues?: Record<string, unknown>;
-  createdAt: string;
   updatedAt: string;
-  lastUsedAt: string | null;
 }
 
 export interface PromptVersion {
   id: string;
   promptId: string;
   content: string;
-  schemaSnapshot: string;
   note: string;
   createdAt: string;
 }
@@ -103,7 +93,7 @@ export interface PromptWithRelations extends Prompt {
   schema?: VariableSchema | null;
 }
 
-export type SortField = "updatedAt" | "lastUsedAt" | "rating" | "title";
+export type SortField = "updatedAt" | "title";
 export type SortOrder = "asc" | "desc";
 
 export type PrivateFilter = "all" | "private" | "public";
@@ -113,7 +103,6 @@ export interface PromptQueryOptions {
   categoryId?: string | null;
   tagIds?: string[];
   isFavorite?: boolean;
-  minRating?: number;
   includePrivate?: boolean;
   privateFilter?: PrivateFilter;
   sortBy?: SortField;
