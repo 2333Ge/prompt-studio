@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { usePrivacyStore } from "@/lib/stores";
 
 export function PrivacyPasswordDialog() {
@@ -114,6 +115,7 @@ export function PrivacyPasswordDialog() {
             取消
           </Button>
           <Button disabled={busy} onClick={() => void handleSubmit()}>
+            {busy ? <Spinner /> : null}
             {busy ? "验证中…" : isInitializing ? "设置并开启" : "确认开启"}
           </Button>
         </DialogFooter>

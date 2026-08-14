@@ -279,46 +279,54 @@ export function usePromptEditor(promptId: string) {
   ]);
 
   const unsavedChanges = useUnsavedChanges(isDirty);
+  const [saving, setSaving] = useState(false);
+  const [savingVersion, setSavingVersion] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
 
   const handleSavePrompt = useCallback(async () => {
-    if (!prompt) return;
+    if (!prompt || saving) return;
+    setSaving(true);
+    try {
+      let finalCategoryId = categoryId;
+      if (newCategoryName) {
+        const category = await categoryRepository.findOrCreate(newCategoryName);
+        finalCategoryId = category.id;
+        setCategories(await categoryRepository.getAll());
+        setNewCategoryName(null);
+        setCategoryId(category.id);
+      }
 
-    let finalCategoryId = categoryId;
-    if (newCategoryName) {
-      const category = await categoryRepository.findOrCreate(newCategoryName);
-      finalCategoryId = category.id;
-      setCategories(await categoryRepository.getAll());
-      setNewCategoryName(null);
-      setCategoryId(category.id);
+      await promptRepository.update(prompt.id, {
+        title,
+        content,
+        notes,
+        categoryId: finalCategoryId,
+        rating,
+        isFavorite,
+        isPrivate,
+        variableValues,
+      });
+
+      const existingTags = tags.filter((tag) => selectedTagIds.includes(tag.id));
+      const allTags = await tagRepository.findOrCreate([
+        ...existingTags.map((tag) => tag.name),
+        ...newTagNames,
+      ]);
+      await promptRepository.setTags(
+        prompt.id,
+        allTags.map((tag) => tag.id),
+      );
+      setNewTagNames([]);
+      setBaselineVariableValues(variableValues);
+      setBaselineFields(draftFields);
+      toast.success("已保存");
+      await refresh();
+    } finally {
+      setSaving(false);
     }
-
-    await promptRepository.update(prompt.id, {
-      title,
-      content,
-      notes,
-      categoryId: finalCategoryId,
-      rating,
-      isFavorite,
-      isPrivate,
-      variableValues,
-    });
-
-    const existingTags = tags.filter((tag) => selectedTagIds.includes(tag.id));
-    const allTags = await tagRepository.findOrCreate([
-      ...existingTags.map((tag) => tag.name),
-      ...newTagNames,
-    ]);
-    await promptRepository.setTags(
-      prompt.id,
-      allTags.map((tag) => tag.id),
-    );
-    setNewTagNames([]);
-    setBaselineVariableValues(variableValues);
-    setBaselineFields(draftFields);
-    toast.success("已保存");
-    await refresh();
   }, [
     prompt,
+    saving,
     categoryId,
     newCategoryName,
     title,
@@ -340,22 +348,35 @@ export function usePromptEditor(promptId: string) {
   ]);
 
   const handleSaveVersion = useCallback(async () => {
-    if (!prompt) return;
-
-    const version = await versionRepository.create({
-      promptId: prompt.id,
-      content,
-      schemaSnapshot: JSON.stringify(draftFields),
-      note: versionNote,
-    });
-    await promptRepository.update(prompt.id, {
-      content,
-      currentVersionId: version.id,
-    });
-    setVersionDialogOpen(false);
-    setVersionNote("");
-    await refresh();
-  }, [prompt, content, draftFields, versionNote, setVersionDialogOpen, setVersionNote, refresh]);
+    if (!prompt || savingVersion) return;
+    setSavingVersion(true);
+    try {
+      const version = await versionRepository.create({
+        promptId: prompt.id,
+        content,
+        schemaSnapshot: JSON.stringify(draftFields),
+        note: versionNote,
+      });
+      await promptRepository.update(prompt.id, {
+        content,
+        currentVersionId: version.id,
+      });
+      setVersionDialogOpen(false);
+      setVersionNote("");
+      await refresh();
+    } finally {
+      setSavingVersion(false);
+    }
+  }, [
+    prompt,
+    savingVersion,
+    content,
+    draftFields,
+    versionNote,
+    setVersionDialogOpen,
+    setVersionNote,
+    refresh,
+  ]);
 
   const handleCopy = useCallback(
     async (text: string) => {
@@ -368,10 +389,15 @@ export function usePromptEditor(promptId: string) {
   );
 
   const handleDuplicate = useCallback(async () => {
-    if (!prompt) return;
-    const duplicate = await promptRepository.duplicate(prompt.id);
-    router.push(`/prompts/${duplicate.id}`);
-  }, [prompt, router]);
+    if (!prompt || duplicating) return;
+    setDuplicating(true);
+    try {
+      const duplicate = await promptRepository.duplicate(prompt.id);
+      router.push(`/prompts/${duplicate.id}`);
+    } finally {
+      setDuplicating(false);
+    }
+  }, [prompt, duplicating, router]);
 
   const handleDuplicateWithGuard = useCallback(() => {
     unsavedChanges.guardAction(() => void handleDuplicate());
@@ -454,6 +480,9 @@ export function usePromptEditor(promptId: string) {
     handleInsertVariable,
     handleGlobalFieldSaved,
     handleRollback,
+    saving,
+    savingVersion,
+    duplicating,
     router,
   };
 }

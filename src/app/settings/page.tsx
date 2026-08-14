@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
   SelectContent,
@@ -61,6 +62,8 @@ export default function SettingsPage() {
   const [siteAccessBusy, setSiteAccessBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<DataStatus | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const refreshSiteAccess = async () => {
     setSiteAccess(await fetchSiteAccessStatus());
@@ -122,22 +125,35 @@ export default function SettingsPage() {
   };
 
   const handleExport = async () => {
-    const bundle = await importExportRepository.exportAll(privacyModeEnabled);
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `prompt-studio-export-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    toast.success("导出完成");
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const bundle = await importExportRepository.exportAll(privacyModeEnabled);
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `prompt-studio-export-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast.success("导出完成");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleImport = async (file: File) => {
-    const text = await file.text();
-    const bundle = JSON.parse(text) as ExportBundle;
-    const result = await importExportRepository.importBundle(bundle, importStrategy);
-    toast.success(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
+    if (importing) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const bundle = JSON.parse(text) as ExportBundle;
+      const result = await importExportRepository.importBundle(bundle, importStrategy);
+      toast.success(`导入完成：${result.imported} 条写入，${result.skipped} 条跳过`);
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   const finishEnableCloud = () => {
@@ -259,8 +275,8 @@ export default function SettingsPage() {
             </p>
             {siteAccess.unlocked ? (
               <Button variant="outline" disabled={siteAccessBusy} onClick={() => void handleLockSiteAccess()}>
-                <Lock className="h-4 w-4" />
-                锁定接口
+                {siteAccessBusy ? <Spinner /> : <Lock className="h-4 w-4" />}
+                {siteAccessBusy ? "锁定中…" : "锁定接口"}
               </Button>
             ) : (
               <div className="flex flex-wrap items-end gap-2">
@@ -278,8 +294,8 @@ export default function SettingsPage() {
                   />
                 </div>
                 <Button disabled={siteAccessBusy} onClick={() => void handleUnlockSiteAccess()}>
-                  <Unlock className="h-4 w-4" />
-                  解锁
+                  {siteAccessBusy ? <Spinner /> : <Unlock className="h-4 w-4" />}
+                  {siteAccessBusy ? "解锁中…" : "解锁"}
                 </Button>
               </div>
             )}
@@ -313,7 +329,8 @@ export default function SettingsPage() {
                   disabled={cloudBusy}
                   onClick={() => void handleDisableCloud()}
                 >
-                  关闭云端数据
+                  {cloudBusy ? <Spinner /> : null}
+                  {cloudBusy ? "处理中…" : "关闭云端数据"}
                 </Button>
               </>
             ) : (
@@ -325,8 +342,8 @@ export default function SettingsPage() {
                     : "。启用后若远程为空，会把本地数据上传一次。")}
                 </p>
                 <Button disabled={cloudBusy} onClick={() => void handleEnableCloud()}>
-                  <Cloud className="h-4 w-4" />
-                  启用云端数据
+                  {cloudBusy ? <Spinner /> : <Cloud className="h-4 w-4" />}
+                  {cloudBusy ? "启用中…" : "启用云端数据"}
                 </Button>
               </>
             )}
@@ -354,13 +371,13 @@ export default function SettingsPage() {
             </Select>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void handleExport()}>
-              <Download className="h-4 w-4" />
-              导出 JSON
+            <Button onClick={() => void handleExport()} disabled={exporting}>
+              {exporting ? <Spinner /> : <Download className="h-4 w-4" />}
+              {exporting ? "导出中…" : "导出 JSON"}
             </Button>
-            <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
-              <Upload className="h-4 w-4" />
-              导入 JSON
+            <Button variant="outline" disabled={importing} onClick={() => fileInputRef.current?.click()}>
+              {importing ? <Spinner /> : <Upload className="h-4 w-4" />}
+              {importing ? "导入中…" : "导入 JSON"}
             </Button>
             <input
               ref={fileInputRef}

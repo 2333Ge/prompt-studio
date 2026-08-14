@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { FanImagePreview } from "@/components/ui/fan-image-preview";
+import { Spinner } from "@/components/ui/spinner";
+import { PromptListSkeleton } from "@/components/loading/skeletons";
 import { usePrompts } from "@/hooks/use-prompts";
 import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import {
@@ -43,6 +45,8 @@ export default function PromptsPage() {
   const [tags, setTags] = useState<Tag[]>([]);
   const [searchInput, setSearchInput] = useState(query.search ?? "");
   const [coverUrls, setCoverUrls] = useState<Record<string, string[]>>({});
+  const [creating, setCreating] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!privacyModeEnabled && query.privateFilter) {
@@ -51,11 +55,12 @@ export default function PromptsPage() {
   }, [privacyModeEnabled, query.privateFilter, setQuery]);
 
   useEffect(() => {
+    if (loading) return;
     void Promise.all([categoryRepository.getAll(), tagRepository.getAll()]).then(([cats, tagList]) => {
       setCategories(cats);
       setTags(tagList);
     });
-  }, []);
+  }, [loading]);
 
   useCloudDataRefresh(() => {
     void Promise.all([categoryRepository.getAll(), tagRepository.getAll()]).then(([cats, tagList]) => {
@@ -65,19 +70,26 @@ export default function PromptsPage() {
   });
 
   useEffect(() => {
+    if (loading) return;
     if (prompts.length === 0) {
       setCoverUrls({});
       return;
     }
     void resultRepository.getCoverImageUrls(prompts.map((item) => item.id)).then(setCoverUrls);
-  }, [prompts]);
+  }, [loading, prompts]);
 
   const selectedTagId = query.tagIds?.[0];
 
   const handleCreate = async () => {
-    const prompt = await promptRepository.create({ title: "未命名 Prompt" });
-    await refresh();
-    router.push(`/prompts/${prompt.id}`);
+    if (creating) return;
+    setCreating(true);
+    try {
+      const prompt = await promptRepository.create({ title: "未命名 Prompt" });
+      await refresh();
+      router.push(`/prompts/${prompt.id}`);
+    } finally {
+      setCreating(false);
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -86,8 +98,14 @@ export default function PromptsPage() {
   };
 
   const handleDuplicate = async (id: string) => {
-    await promptRepository.duplicate(id);
-    await refresh();
+    if (duplicatingId) return;
+    setDuplicatingId(id);
+    try {
+      await promptRepository.duplicate(id);
+      await refresh();
+    } finally {
+      setDuplicatingId(null);
+    }
   };
 
   const handleSearch = () => {
@@ -112,9 +130,9 @@ export default function PromptsPage() {
           <h1 className="text-2xl font-semibold">Prompts</h1>
           <p className="text-sm text-muted-foreground">管理、搜索和筛选本地 Prompt</p>
         </div>
-        <Button onClick={() => void handleCreate()}>
-          <Plus className="h-4 w-4" />
-          新建
+        <Button onClick={() => void handleCreate()} disabled={creating}>
+          {creating ? <Spinner /> : <Plus className="h-4 w-4" />}
+          {creating ? "创建中…" : "新建"}
         </Button>
       </div>
 
@@ -264,7 +282,7 @@ export default function PromptsPage() {
       )}
 
       {loading ? (
-        <p className="text-sm text-muted-foreground">加载中...</p>
+        <PromptListSkeleton />
       ) : prompts.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">暂无匹配的 Prompt</CardContent>
@@ -308,8 +326,14 @@ export default function PromptsPage() {
                     <Button variant="outline" asChild>
                       <Link href={`/prompts/${prompt.id}`}>编辑</Link>
                     </Button>
-                    <Button variant="outline" size="icon" title="创建副本" onClick={() => void handleDuplicate(prompt.id)}>
-                      <CopyPlus className="h-4 w-4" />
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      title="创建副本"
+                      disabled={duplicatingId === prompt.id}
+                      onClick={() => void handleDuplicate(prompt.id)}
+                    >
+                      {duplicatingId === prompt.id ? <Spinner /> : <CopyPlus className="h-4 w-4" />}
                     </Button>
                     <ConfirmPopover
                       message="确定删除这个 Prompt 吗？"

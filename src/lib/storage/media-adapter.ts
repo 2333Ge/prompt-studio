@@ -28,14 +28,21 @@ export class CloudflareR2StorageAdapter implements MediaStorageAdapter {
 
 export const mediaStorageAdapter: MediaStorageAdapter = new CloudflareR2StorageAdapter();
 
+let mediaUploadConfiguredPromise: Promise<boolean> | null = null;
+
 export async function fetchMediaUploadConfigured(): Promise<boolean> {
-  try {
-    const { response, payload } = await requestSameOrigin("/api/media/status");
-    if (!response.ok) return false;
-    return Boolean(payload?.configured);
-  } catch {
-    return false;
+  if (!mediaUploadConfiguredPromise) {
+    mediaUploadConfiguredPromise = (async () => {
+      try {
+        const { response, payload } = await requestSameOrigin("/api/media/status");
+        if (!response.ok) return false;
+        return Boolean(payload?.configured);
+      } catch {
+        return false;
+      }
+    })();
   }
+  return mediaUploadConfiguredPromise;
 }
 
 const IMAGE_URL_PATTERN = /https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|avif)(?:\?[^\s"'<>]*)?/gi;

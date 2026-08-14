@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GitCompare, RotateCcw, Trash2 } from "lucide-react";
 import {
   Dialog,
@@ -11,6 +11,8 @@ import {
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { IconTipButton } from "@/components/ui/icon-tip-button";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { PanelListSkeleton } from "@/components/loading/skeletons";
 import { promptRepository, schemaRepository, versionRepository } from "@/lib/repositories";
 import { formatVersionDate } from "@/lib/utils";
 import type { PromptVersion } from "@/types";
@@ -25,45 +27,62 @@ interface VersionPanelProps {
 
 export function VersionPanel({ promptId, currentContent, onRollback }: VersionPanelProps) {
   const [versions, setVersions] = useState<PromptVersion[]>([]);
+  const [loading, setLoading] = useState(true);
   const [compareVersion, setCompareVersion] = useState<PromptVersion | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
+  const [rollingBackId, setRollingBackId] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   const refresh = async () => {
-    const data = await versionRepository.getByPromptId(promptId);
-    setVersions(data);
+    const isInitialLoad = !hasLoadedRef.current;
+    if (isInitialLoad) setLoading(true);
+    try {
+      const data = await versionRepository.getByPromptId(promptId);
+      setVersions(data);
+      hasLoadedRef.current = true;
+    } finally {
+      if (isInitialLoad) setLoading(false);
+    }
   };
 
   useEffect(() => {
+    hasLoadedRef.current = false;
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promptId]);
 
   const handleRollback = async (version: PromptVersion) => {
     if (!confirm("确定回滚到该版本吗？当前未保存的修改将丢失。")) return;
+    if (rollingBackId) return;
+    setRollingBackId(version.id);
 
-    let schemaId: string | null = null;
-    if (version.schemaSnapshot && version.schemaSnapshot !== "{}") {
-      try {
-        const fields = JSON.parse(version.schemaSnapshot) as Record<string, import("@/types").VariableFieldDefinition>;
-        const prompt = await promptRepository.getById(promptId, true);
-        if (prompt?.schema) {
-          await schemaRepository.update(prompt.schema.id, { fields });
-          schemaId = prompt.schema.id;
-        } else {
-          const schema = await schemaRepository.create({
-            name: `${prompt?.title ?? "Prompt"} Schema`,
-            fields,
-          });
-          schemaId = schema.id;
+    try {
+      let schemaId: string | null = null;
+      if (version.schemaSnapshot && version.schemaSnapshot !== "{}") {
+        try {
+          const fields = JSON.parse(version.schemaSnapshot) as Record<string, import("@/types").VariableFieldDefinition>;
+          const prompt = await promptRepository.getById(promptId, true);
+          if (prompt?.schema) {
+            await schemaRepository.update(prompt.schema.id, { fields });
+            schemaId = prompt.schema.id;
+          } else {
+            const schema = await schemaRepository.create({
+              name: `${prompt?.title ?? "Prompt"} Schema`,
+              fields,
+            });
+            schemaId = schema.id;
+          }
+        } catch {
+          // ignore invalid schema snapshot
         }
-      } catch {
-        // ignore invalid schema snapshot
       }
-    }
 
-    await promptRepository.update(promptId, { content: version.content, schemaId });
-    onRollback(version.content);
-    await refresh();
+      await promptRepository.update(promptId, { content: version.content, schemaId });
+      onRollback(version.content);
+      await refresh();
+    } finally {
+      setRollingBackId(null);
+    }
   };
 
   const handleDelete = async (version: PromptVersion) => {
@@ -82,7 +101,9 @@ export function VersionPanel({ promptId, currentContent, onRollback }: VersionPa
 
   return (
     <div className="space-y-2">
-      {versions.length === 0 ? (
+      {loading ? (
+        <PanelListSkeleton />
+      ) : versions.length === 0 ? (
         <p className="text-sm text-muted-foreground">暂无版本历史。</p>
       ) : (
         versions.map((version) => (
@@ -109,9 +130,10 @@ export function VersionPanel({ promptId, currentContent, onRollback }: VersionPa
                 variant="ghost"
                 className="h-7 w-7"
                 label="回滚"
+                disabled={rollingBackId === version.id}
                 onClick={() => void handleRollback(version)}
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                {rollingBackId === version.id ? <Spinner className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
               </IconTipButton>
               <ConfirmPopover
                 message="确定删除该版本记录吗？此操作不可恢复。"

@@ -10,6 +10,8 @@ import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { TagDetailSkeleton } from "@/components/loading/skeletons";
 import { tagRepository } from "@/lib/repositories";
 import { normalizeHexColor, sanitizeTagStyle } from "@/lib/tag-style";
 import type { Tag, TagStyle } from "@/types";
@@ -147,7 +149,7 @@ export default function TagEditPage() {
   };
 
   if (loading) {
-    return <div className="p-6 text-sm text-muted-foreground">加载中...</div>;
+    return <TagDetailSkeleton />;
   }
 
   if (!tag) {
@@ -223,7 +225,8 @@ export default function TagEditPage() {
 
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => void handleSave()} disabled={saving || !name.trim()}>
-          保存
+          {saving ? <Spinner /> : null}
+          {saving ? "保存中…" : "保存"}
         </Button>
         <Button type="button" variant="outline" onClick={handleResetStyle}>
           恢复默认

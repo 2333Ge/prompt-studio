@@ -12,8 +12,10 @@ export interface GlobalFieldLocation {
   definition: VariableFieldDefinition;
 }
 
-export async function findGlobalField(key: string): Promise<GlobalFieldLocation | null> {
-  const templates = await schemaRepository.getTemplates();
+function findGlobalFieldInTemplates(
+  key: string,
+  templates: VariableSchema[],
+): GlobalFieldLocation | null {
   for (const schema of templates) {
     if (key in schema.fields) {
       return {
@@ -25,6 +27,11 @@ export async function findGlobalField(key: string): Promise<GlobalFieldLocation 
   return null;
 }
 
+export async function findGlobalField(key: string): Promise<GlobalFieldLocation | null> {
+  const templates = await schemaRepository.getTemplates();
+  return findGlobalFieldInTemplates(key, templates);
+}
+
 export async function resolveFieldDefinition(key: string): Promise<VariableFieldDefinition> {
   const global = await findGlobalField(key);
   if (global) return structuredClone(global.definition);
@@ -33,11 +40,13 @@ export async function resolveFieldDefinition(key: string): Promise<VariableField
 
 export async function resolveFieldsForKeys(keys: string[]): Promise<Record<string, VariableFieldDefinition>> {
   const fields: Record<string, VariableFieldDefinition> = {};
-  await Promise.all(
-    keys.map(async (key) => {
-      fields[key] = await resolveFieldDefinition(key);
-    }),
-  );
+  if (keys.length === 0) return fields;
+
+  const templates = await schemaRepository.getTemplates();
+  for (const key of keys) {
+    const global = findGlobalFieldInTemplates(key, templates);
+    fields[key] = global ? structuredClone(global.definition) : createDefaultField(key);
+  }
   return fields;
 }
 

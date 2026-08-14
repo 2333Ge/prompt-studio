@@ -13,6 +13,27 @@ export interface DataStatus {
   schemaCount?: number;
 }
 
+const listCache = new Map<string, { id: string }[]>();
+
+function listCacheKey(collection: SyncCollection, query?: Record<string, string>) {
+  const params = new URLSearchParams(query);
+  const qs = params.toString();
+  return qs ? `${collection}?${qs}` : collection;
+}
+
+function invalidateListCache(collection?: SyncCollection) {
+  if (!collection) {
+    listCache.clear();
+    return;
+  }
+  const prefix = `${collection}`;
+  for (const key of listCache.keys()) {
+    if (key === prefix || key.startsWith(`${prefix}?`)) {
+      listCache.delete(key);
+    }
+  }
+}
+
 async function requestJson(input: string, init?: RequestInit) {
   const result = await requestSameOrigin(input, init);
   if (isSiteAccessRequiredResponse(result.response, result.payload)) {
@@ -39,13 +60,19 @@ export async function listCollection<T extends { id: string }>(
   collection: SyncCollection,
   query?: Record<string, string>,
 ): Promise<T[]> {
+  const key = listCacheKey(collection, query);
+  const cached = listCache.get(key);
+  if (cached) return cached as T[];
+
   const params = new URLSearchParams(query);
   const qs = params.toString();
   const { response, payload } = await requestJson(
     `/api/data/${collection}${qs ? `?${qs}` : ""}`,
   );
   assertResponseOk(response, payload, `读取 ${collection} 失败`);
-  return (payload?.items as T[]) ?? [];
+  const items = (payload?.items as T[]) ?? [];
+  listCache.set(key, items);
+  return items;
 }
 
 export async function getCollectionItem<T extends { id: string }>(
@@ -70,6 +97,7 @@ export async function upsertCollectionItem<T extends { id: string }>(
     body: JSON.stringify({ item }),
   });
   assertResponseOk(response, payload, "保存失败");
+  invalidateListCache();
   return (payload?.item as T) ?? item;
 }
 
@@ -79,6 +107,7 @@ export async function deleteCollectionItem(collection: SyncCollection, id: strin
     { method: "DELETE" },
   );
   assertResponseOk(response, payload, "删除失败");
+  invalidateListCache();
 }
 
 export async function importDataBundle(bundle: ExportBundle): Promise<{ updatedAt: string }> {
@@ -88,6 +117,7 @@ export async function importDataBundle(bundle: ExportBundle): Promise<{ updatedA
     body: JSON.stringify({ bundle }),
   });
   assertResponseOk(response, payload, "导入失败");
+  invalidateListCache();
   return { updatedAt: (payload?.updatedAt as string) ?? new Date().toISOString() };
 }
 

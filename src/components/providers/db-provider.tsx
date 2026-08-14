@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { unlockSiteAccess } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { migrateFlatTagNames } from "@/lib/db/migrate-tags";
@@ -130,7 +131,8 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
               />
             </div>
             <Button disabled={unlockBusy} onClick={() => void handleUnlockAndRetry()}>
-              解锁并进入云端
+              {unlockBusy ? <Spinner /> : null}
+              {unlockBusy ? "解锁中…" : "解锁并进入云端"}
             </Button>
           </div>
         ) : null}
@@ -140,8 +142,9 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
 
   if (!ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        {cloudBoot ? "正在连接云端…" : "正在初始化本地数据库…"}
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+        <Spinner className="h-6 w-6" />
+        <p>{cloudBoot ? "正在连接云端…" : "正在初始化本地数据库…"}</p>
       </div>
     );
   }

@@ -65,8 +65,9 @@ async function hydratePrompt(
       ? Promise.resolve(caches.promptTags.filter((item) => item.promptId === prompt.id))
       : listCollection<PromptTag>("promptTags", { promptId: prompt.id }),
     prompt.schemaId
-      ? caches?.schemas?.get(prompt.schemaId) ??
-        getCollectionItem<VariableSchema>("variableSchemas", prompt.schemaId)
+      ? caches?.schemas
+        ? Promise.resolve(caches.schemas.get(prompt.schemaId) ?? null)
+        : getCollectionItem<VariableSchema>("variableSchemas", prompt.schemaId)
       : Promise.resolve(null),
   ]);
 
@@ -95,19 +96,18 @@ export class HttpPromptRepository implements PromptRepository {
 
   async query(options: PromptQueryOptions = {}): Promise<PromptWithRelations[]> {
     const includePrivate = options.includePrivate ? "1" : "0";
-    const [prompts, promptTags, tags, categories, schemas] = await Promise.all([
+    const [prompts, promptTags, tags, categories] = await Promise.all([
       listCollection<Prompt>("prompts", { includePrivate }),
       listCollection<PromptTag>("promptTags"),
       listCollection<Tag>("tags"),
       listCollection<Category>("categories"),
-      listCollection<VariableSchema>("variableSchemas"),
     ]);
 
     const caches = {
       promptTags,
       tags: new Map(tags.map((tag) => [tag.id, tag])),
       categories: new Map(categories.map((category) => [category.id, category])),
-      schemas: new Map(schemas.map((schema) => [schema.id, schema])),
+      schemas: new Map<string, VariableSchema>(),
     };
 
     const hydrated = await Promise.all(prompts.map((prompt) => hydratePrompt(prompt, caches)));
@@ -248,10 +248,28 @@ export class HttpTagRepository implements TagRepository {
   }
 }
 
+const listByPromptInflight = new Map<string, Promise<unknown>>();
+
+async function listSortedByPromptId<T extends { id: string; createdAt: string }>(
+  collection: "versions" | "results",
+  promptId: string,
+): Promise<T[]> {
+  const key = `${collection}:${promptId}`;
+  const existing = listByPromptInflight.get(key);
+  if (existing) return existing as Promise<T[]>;
+
+  const promise = listCollection<T>(collection, { promptId })
+    .then((items) => items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+    .finally(() => {
+      listByPromptInflight.delete(key);
+    });
+  listByPromptInflight.set(key, promise);
+  return promise;
+}
+
 export class HttpVersionRepository implements VersionRepository {
   async getByPromptId(promptId: string): Promise<PromptVersion[]> {
-    const items = await listCollection<PromptVersion>("versions", { promptId });
-    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return listSortedByPromptId<PromptVersion>("versions", promptId);
   }
 
   async create(input: Omit<PromptVersion, "id" | "createdAt">): Promise<PromptVersion> {
@@ -277,8 +295,7 @@ export class HttpVersionRepository implements VersionRepository {
 
 export class HttpResultRepository implements ResultRepository {
   async getByPromptId(promptId: string): Promise<PromptResult[]> {
-    const items = await listCollection<PromptResult>("results", { promptId });
-    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return listSortedByPromptId<PromptResult>("results", promptId);
   }
 
   async create(input: Omit<PromptResult, "id" | "createdAt">): Promise<PromptResult> {

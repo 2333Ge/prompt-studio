@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, ClipboardCopy, Loader2, ScanSearch } from "lucide-react";
+import { ChevronDown, ClipboardCopy, ScanSearch } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { getEnvApiKey, resolveTextModel } from "@/lib/siliconflow/models";
 import { reviewPrompt } from "@/lib/review";
@@ -106,7 +107,7 @@ export function ReviewPanel({ content }: ReviewPanelProps) {
           </div>
 
           <Button disabled={loading || !content} onClick={() => void handleReview()}>
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanSearch className="h-4 w-4" />}
+            {loading ? <Spinner /> : <ScanSearch className="h-4 w-4" />}
             {loading ? "审查中..." : "审查当前内容"}
           </Button>
 

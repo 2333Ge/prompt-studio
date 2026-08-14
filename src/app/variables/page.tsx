@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCloudDataRefresh } from "@/hooks/use-cloud-data-refresh";
 import { ArrowRightLeft, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,8 @@ import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { VariableListSkeleton } from "@/components/loading/skeletons";
 import {
   Select,
   SelectContent,
@@ -71,10 +73,19 @@ export default function VariablesPage() {
   const [fieldOriginalKeys, setFieldOriginalKeys] = useState<Record<string, string>>({});
   const [savingFieldKey, setSavingFieldKey] = useState<string | null>(null);
   const [savingName, setSavingName] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const hasLoadedRef = useRef(false);
 
   const refresh = useCallback(async () => {
-    const schemaList = await schemaRepository.getTemplates();
-    setSchemas(schemaList);
+    const isInitialLoad = !hasLoadedRef.current;
+    if (isInitialLoad) setLoading(true);
+    try {
+      const schemaList = await schemaRepository.getTemplates();
+      setSchemas(schemaList);
+      hasLoadedRef.current = true;
+    } finally {
+      if (isInitialLoad) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -351,45 +362,51 @@ export default function VariablesPage() {
           新建变量模板
         </Button>
         <div className="grid gap-3">
-          {filteredSchemas.map((schema) => (
-            <Card key={schema.id}>
-              <CardContent className="flex items-start justify-between gap-3 p-4">
-                <div className="space-y-1">
-                  <p className="font-medium">{schema.name}</p>
-                  <p className="text-xs text-muted-foreground">{Object.keys(schema.fields).length} 个字段</p>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {Object.entries(schema.fields).map(([key, definition]) => (
-                      <FieldTag
-                        key={key}
-                        fieldKey={key}
-                        definition={definition}
-                        currentSchemaId={schema.id}
-                        schemas={schemas}
-                        onMove={(targetSchemaId) =>
-                          void handleMoveField(key, schema.id, targetSchemaId)
-                        }
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={() => openEditSchema(schema)}>
-                    编辑
-                  </Button>
-                  <ConfirmPopover
-                    message="确定删除该变量模板吗？"
-                    onConfirm={() => void schemaRepository.delete(schema.id).then(refresh)}
-                  >
-                    <Button variant="ghost" size="icon" aria-label="删除">
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </ConfirmPopover>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-          {filteredSchemas.length === 0 && (
-            <p className="text-sm text-muted-foreground">暂无变量模板</p>
+          {loading ? (
+            <VariableListSkeleton />
+          ) : (
+            <>
+              {filteredSchemas.map((schema) => (
+                <Card key={schema.id}>
+                  <CardContent className="flex items-start justify-between gap-3 p-4">
+                    <div className="space-y-1">
+                      <p className="font-medium">{schema.name}</p>
+                      <p className="text-xs text-muted-foreground">{Object.keys(schema.fields).length} 个字段</p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {Object.entries(schema.fields).map(([key, definition]) => (
+                          <FieldTag
+                            key={key}
+                            fieldKey={key}
+                            definition={definition}
+                            currentSchemaId={schema.id}
+                            schemas={schemas}
+                            onMove={(targetSchemaId) =>
+                              void handleMoveField(key, schema.id, targetSchemaId)
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => openEditSchema(schema)}>
+                        编辑
+                      </Button>
+                      <ConfirmPopover
+                        message="确定删除该变量模板吗？"
+                        onConfirm={() => void schemaRepository.delete(schema.id).then(refresh)}
+                      >
+                        <Button variant="ghost" size="icon" aria-label="删除">
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </ConfirmPopover>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+              {filteredSchemas.length === 0 && (
+                <p className="text-sm text-muted-foreground">暂无变量模板</p>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -416,7 +433,8 @@ export default function VariablesPage() {
                 onClick={() => void saveSchemaName()}
                 disabled={savingName || !schemaName.trim()}
               >
-                {savingName ? "保存中..." : "保存"}
+                {savingName ? <Spinner /> : null}
+                {savingName ? "保存中…" : "保存"}
               </Button>
             </div>
 
@@ -519,7 +537,8 @@ export default function VariablesPage() {
                               onClick={() => void saveSchemaField(key)}
                               disabled={savingFieldKey === key}
                             >
-                              {savingFieldKey === key ? "保存中..." : "保存"}
+                              {savingFieldKey === key ? <Spinner /> : null}
+                              {savingFieldKey === key ? "保存中…" : "保存"}
                             </Button>
                           </div>
                         </>

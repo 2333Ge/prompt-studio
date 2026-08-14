@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
 
 interface ConfirmPopoverProps {
   children: ReactNode;
@@ -48,6 +49,7 @@ export function ConfirmPopover({
             {cancelLabel}
           </Button>
           <Button variant={confirmVariant} size="sm" onClick={() => void handleConfirm()} disabled={pending}>
+            {pending ? <Spinner /> : null}
             {pending ? "处理中…" : confirmLabel}
           </Button>
         </div>

@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Languages, Loader2 } from "lucide-react";
+import { Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
   SelectContent,
@@ -85,7 +86,7 @@ export function TranslationPanel({ content }: TranslationPanelProps) {
           </div>
 
           <Button disabled={loading || !content} onClick={() => void handleTranslate()}>
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Languages className="h-4 w-4" />}
+            {loading ? <Spinner /> : <Languages className="h-4 w-4" />}
             {loading ? "翻译中..." : "翻译当前内容"}
           </Button>
 

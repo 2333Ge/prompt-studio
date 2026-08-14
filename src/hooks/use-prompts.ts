@@ -11,17 +11,24 @@ export function usePrompts() {
   const privacyModeEnabled = usePrivacyStore((state) => state.privacyModeEnabled);
   const [prompts, setPrompts] = useState<PromptWithRelations[]>([]);
   const [loading, setLoading] = useState(true);
+  const hasLoadedRef = useRef(false);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    const isInitialLoad = !hasLoadedRef.current;
+    if (isInitialLoad) {
+      setLoading(true);
+    }
     try {
       const data = await promptRepository.query({
         ...query,
         includePrivate: privacyModeEnabled,
       });
       setPrompts(data);
+      hasLoadedRef.current = true;
     } finally {
-      setLoading(false);
+      if (isInitialLoad) {
+        setLoading(false);
+      }
     }
   }, [query, privacyModeEnabled]);
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
   SelectContent,
@@ -305,7 +306,8 @@ export function SchemaEditorPanel({
                 disabled={savingField === name}
                 onClick={() => void handleSaveField(name)}
               >
-                {savingField === name ? "保存中..." : isLocal ? "加入全局分组" : "保存到全局"}
+                {savingField === name ? <Spinner /> : null}
+                {savingField === name ? "保存中…" : isLocal ? "加入全局分组" : "保存到全局"}
               </Button>
             </div>
           </Card>

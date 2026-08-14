@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
   SelectContent,
@@ -41,6 +42,7 @@ import { EditorInsertToolbar } from "@/components/prompt/editor-insert-toolbar";
 import { InsertVariablePicker } from "@/components/prompt/insert-variable-picker";
 import { InsertPromptDialog } from "@/components/prompt/insert-prompt-dialog";
 import { AiQuickLaunchFab } from "@/components/prompt/ai-quick-launch-fab";
+import { PromptDetailSkeleton } from "@/components/loading/skeletons";
 import type { MonacoEditorHandle } from "@/components/prompt/monaco-editor";
 
 const MonacoEditor = dynamic(() => import("@/components/prompt/monaco-editor"), { ssr: false });
@@ -56,7 +58,7 @@ export default function PromptEditorPage() {
   const editorHandleRef = useRef<MonacoEditorHandle | null>(null);
 
   if (editor.loading) {
-    return <div className="p-6 text-sm text-muted-foreground">加载中...</div>;
+    return <PromptDetailSkeleton />;
   }
 
   if (!editor.prompt) {
@@ -99,11 +101,11 @@ export default function PromptEditorPage() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void editor.handleSavePrompt()}>
-            <Save className="h-4 w-4" />
-            保存
+          <Button onClick={() => void editor.handleSavePrompt()} disabled={editor.saving}>
+            {editor.saving ? <Spinner /> : <Save className="h-4 w-4" />}
+            {editor.saving ? "保存中…" : "保存"}
           </Button>
-          <Button variant="secondary" onClick={() => editor.setVersionDialogOpen(true)}>
+          <Button variant="secondary" onClick={() => editor.setVersionDialogOpen(true)} disabled={editor.savingVersion}>
             <History className="h-4 w-4" />
             保存版本
           </Button>
@@ -115,9 +117,9 @@ export default function PromptEditorPage() {
             <Copy className="h-4 w-4" />
             复制填充结果
           </Button>
-          <Button variant="outline" onClick={editor.handleDuplicateWithGuard}>
-            <CopyPlus className="h-4 w-4" />
-            创建副本
+          <Button variant="outline" onClick={editor.handleDuplicateWithGuard} disabled={editor.duplicating}>
+            {editor.duplicating ? <Spinner /> : <CopyPlus className="h-4 w-4" />}
+            {editor.duplicating ? "创建中…" : "创建副本"}
           </Button>
           <Button variant="outline" onClick={() => editor.setPreviewOpen(true)}>
             <Eye className="h-4 w-4" />
@@ -304,7 +306,10 @@ export default function PromptEditorPage() {
             <Button variant="outline" onClick={() => editor.setVersionDialogOpen(false)}>
               取消
             </Button>
-            <Button onClick={() => void editor.handleSaveVersion()}>保存版本</Button>
+            <Button onClick={() => void editor.handleSaveVersion()} disabled={editor.savingVersion}>
+              {editor.savingVersion ? <Spinner /> : null}
+              {editor.savingVersion ? "保存中…" : "保存版本"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { ZoomableImageGallery } from "@/components/ui/zoomable-image";
+import { Spinner } from "@/components/ui/spinner";
+import { PanelListSkeleton } from "@/components/loading/skeletons";
 import {
   Select,
   SelectContent,
@@ -35,27 +37,33 @@ interface ResultPanelProps {
 export function ResultPanel({ promptId }: ResultPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [results, setResults] = useState<PromptResult[]>([]);
+  const [loading, setLoading] = useState(true);
   const [modelName, setModelName] = useState("");
   const [content, setContent] = useState("");
   const [note, setNote] = useState("");
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [urlDraft, setUrlDraft] = useState("");
   const [filterModel, setFilterModel] = useState("all");
-  const [uploadConfigured, setUploadConfigured] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const hasLoadedRef = useRef(false);
 
   const refresh = async () => {
-    setResults(await resultRepository.getByPromptId(promptId));
+    const isInitialLoad = !hasLoadedRef.current;
+    if (isInitialLoad) setLoading(true);
+    try {
+      setResults(await resultRepository.getByPromptId(promptId));
+      hasLoadedRef.current = true;
+    } finally {
+      if (isInitialLoad) setLoading(false);
+    }
   };
 
   useEffect(() => {
+    hasLoadedRef.current = false;
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promptId]);
-
-  useEffect(() => {
-    void fetchMediaUploadConfigured().then(setUploadConfigured);
-  }, []);
 
   const modelOptions = useMemo(
     () => Array.from(new Set(results.map((item) => item.modelName).filter(Boolean))),
@@ -80,12 +88,13 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
   };
 
   const handleUpload = async (file: File) => {
-    if (!uploadConfigured) {
-      toast.error("图床未配置，请在环境变量中设置 R2_*");
-      return;
-    }
     setUploading(true);
     try {
+      const configured = await fetchMediaUploadConfigured();
+      if (!configured) {
+        toast.error("图床未配置，请在环境变量中设置 R2_*");
+        return;
+      }
       const url = await mediaStorageAdapter.upload(file);
       setImageUrls((current) => mergeImageUrls(current, [url]));
       toast.success("已上传并添加图片链接");
@@ -103,19 +112,25 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
       toast.error("文字结果与图片至少填写一项");
       return;
     }
-    await resultRepository.create({
-      promptId,
-      modelName: modelName.trim(),
-      content,
-      note,
-      imageUrls: mergedUrls.length > 0 ? mergedUrls : undefined,
-    });
-    setModelName("");
-    setContent("");
-    setNote("");
-    setImageUrls([]);
-    setUrlDraft("");
-    await refresh();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await resultRepository.create({
+        promptId,
+        modelName: modelName.trim(),
+        content,
+        note,
+        imageUrls: mergedUrls.length > 0 ? mergedUrls : undefined,
+      });
+      setModelName("");
+      setContent("");
+      setNote("");
+      setImageUrls([]);
+      setUrlDraft("");
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -157,11 +172,11 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
               <Button
                 type="button"
                 variant="outline"
-                disabled={!uploadConfigured || uploading}
-                title={uploadConfigured ? "上传到 Cloudflare R2" : "图床未配置"}
+                disabled={uploading}
+                title="上传到 Cloudflare R2"
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Upload className="h-4 w-4" />
+                {uploading ? <Spinner /> : <Upload className="h-4 w-4" />}
                 {uploading ? "上传中…" : "上传图片"}
               </Button>
               <input
@@ -175,9 +190,7 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
                 }}
               />
             </div>
-            {!uploadConfigured && (
-              <p className="text-xs text-muted-foreground">上传需配置服务端 R2 环境变量；仍可粘贴已有图片链接。</p>
-            )}
+            <p className="text-xs text-muted-foreground">上传需配置服务端 R2 环境变量；仍可粘贴已有图片链接。</p>
             {imageUrls.length > 0 && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {imageUrls.map((url) => (
@@ -201,9 +214,9 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
             <Label>备注</Label>
             <Input value={note} onChange={(event) => setNote(event.target.value)} />
           </div>
-          <Button onClick={() => void handleCreate()}>
-            <Plus className="h-4 w-4" />
-            保存结果
+          <Button onClick={() => void handleCreate()} disabled={saving}>
+            {saving ? <Spinner /> : <Plus className="h-4 w-4" />}
+            {saving ? "保存中…" : "保存结果"}
           </Button>
         </CardContent>
       </Card>
@@ -225,7 +238,9 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
         </Select>
       </div>
 
-      {filtered.length === 0 ? (
+      {loading ? (
+        <PanelListSkeleton />
+      ) : filtered.length === 0 ? (
         <p className="text-sm text-muted-foreground">暂无保存的结果。</p>
       ) : (
         filtered.map((result) => (
