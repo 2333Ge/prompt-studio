@@ -15,8 +15,8 @@ import { usePrivacyStore } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 
 const navItems = [
-  { href: "/", label: "Dashboard", icon: Home },
   { href: "/prompts", label: "Prompts", icon: Sparkles },
+  { href: "/dashboard", label: "Dashboard", icon: Home },
   { href: "/categories", label: "Categories", icon: FolderTree },
   { href: "/tags", label: "Tags", icon: Tags },
   { href: "/variables", label: "Variables", icon: Braces },
@@ -24,7 +24,7 @@ const navItems = [
 ];
 
 function isNavActive(pathname: string, href: string) {
-  return pathname === href || (href !== "/" && pathname.startsWith(href));
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 export function AppNav() {

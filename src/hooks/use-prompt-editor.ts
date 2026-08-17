@@ -18,7 +18,10 @@ import {
   pickVariableValues,
   buildVariablePlaceholder,
 } from "@/lib/variables/parser";
-import { resolveFieldsForKeys } from "@/lib/variables/global-field-registry";
+import {
+  persistLocalFieldsForPrompt,
+  resolveFieldsForKeys,
+} from "@/lib/variables/global-field-registry";
 import type { Category, Tag, VariableFieldDefinition } from "@/types";
 import { usePrompt } from "./use-prompts";
 import { useUnsavedChanges } from "./use-unsaved-changes";
@@ -311,6 +314,14 @@ export function usePromptEditor(promptId: string) {
       }
 
       const savedVariableValues = pickVariableValues(content, variableValues);
+      const schemaId = await persistLocalFieldsForPrompt({
+        promptTitle: title,
+        schemaId: prompt.schemaId,
+        existingSchema: prompt.schema,
+        variableKeys: parseVariables(content),
+        draftFields,
+      });
+
       await promptRepository.update(prompt.id, {
         title,
         content,
@@ -318,6 +329,7 @@ export function usePromptEditor(promptId: string) {
         categoryId: finalCategoryId,
         isFavorite,
         isPrivate,
+        schemaId,
         variableValues: savedVariableValues,
       });
 
@@ -330,6 +342,8 @@ export function usePromptEditor(promptId: string) {
         prompt.id,
         allTags.map((tag) => tag.id),
       );
+      setTags(await tagRepository.getAll());
+      setSelectedTagIds(allTags.map((tag) => tag.id));
       setNewTagNames([]);
       setVariableValues(savedVariableValues);
       setBaselineVariableValues(savedVariableValues);
@@ -356,6 +370,7 @@ export function usePromptEditor(promptId: string) {
     newTagNames,
     setNewCategoryName,
     setCategoryId,
+    setSelectedTagIds,
     setNewTagNames,
     setVariableValues,
     setBaselineFields,

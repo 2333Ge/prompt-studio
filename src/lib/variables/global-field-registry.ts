@@ -122,3 +122,51 @@ export async function findCrossTemplateKeyConflicts(
 
   return conflicts;
 }
+
+/** Persist non-global field defs onto the prompt's own schema (not a shared template). */
+export async function persistLocalFieldsForPrompt(options: {
+  promptTitle: string;
+  schemaId: string | null;
+  existingSchema: VariableSchema | null | undefined;
+  variableKeys: string[];
+  draftFields: Record<string, VariableFieldDefinition>;
+}): Promise<string | null> {
+  const {
+    promptTitle,
+    schemaId,
+    existingSchema,
+    variableKeys,
+    draftFields,
+  } = options;
+
+  const templates = await schemaRepository.getTemplates();
+  const globalKeys = new Set<string>();
+  for (const template of templates) {
+    for (const key of Object.keys(template.fields)) {
+      globalKeys.add(key);
+    }
+  }
+
+  const localFields: Record<string, VariableFieldDefinition> = {};
+  for (const key of variableKeys) {
+    if (globalKeys.has(key)) continue;
+    const definition = draftFields[key];
+    if (definition) localFields[key] = definition;
+  }
+
+  const ownsLocalSchema = Boolean(existingSchema && !existingSchema.isTemplate);
+  if (!ownsLocalSchema && Object.keys(localFields).length === 0) {
+    return schemaId;
+  }
+
+  if (ownsLocalSchema && existingSchema) {
+    await schemaRepository.update(existingSchema.id, { fields: localFields });
+    return existingSchema.id;
+  }
+
+  const schema = await schemaRepository.create({
+    name: `${promptTitle || "Prompt"} Schema`,
+    fields: localFields,
+  });
+  return schema.id;
+}

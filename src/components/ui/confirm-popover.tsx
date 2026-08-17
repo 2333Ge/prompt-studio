@@ -42,7 +42,13 @@ export function ConfirmPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent className="w-64 p-3" side={side} align={align}>
+      <PopoverContent
+        className="w-64 p-3"
+        side={side}
+        align={align}
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
         <p className="text-sm leading-relaxed">{message}</p>
         <div className="mt-3 flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={() => setOpen(false)} disabled={pending}>
