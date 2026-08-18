@@ -318,4 +318,77 @@ export async function getSyncStatusCounts(): Promise<{
   };
 }
 
+export async function getDatabaseUsage(): Promise<{
+  allDbBytes: number;
+  currentDbBytes: number;
+  tableBytes: number;
+  updatedAt: string | null;
+  collections: Array<{ name: SyncCollection; count: number; jsonBytes: number }>;
+}> {
+  await ensureSyncSchema();
+  const sql = getSql();
+  const [sizeRows, groupRows] = await Promise.all([
+    sql`
+      SELECT
+        pg_database_size(current_database()) AS current_db_bytes,
+        pg_total_relation_size('sync_entities') AS table_bytes,
+        (SELECT COALESCE(SUM(pg_database_size(datname)), 0) FROM pg_database) AS all_db_bytes
+    `,
+    sql`
+      SELECT
+        collection,
+        COUNT(*)::int AS count,
+        COALESCE(SUM(pg_column_size(data)), 0)::bigint AS json_bytes,
+        MAX(updated_at) AS updated_at
+      FROM sync_entities
+      GROUP BY collection
+    `,
+  ]);
+
+  const size = (sizeRows[0] ?? {}) as {
+    all_db_bytes?: unknown;
+    current_db_bytes?: unknown;
+    table_bytes?: unknown;
+  };
+  const byName = new Map<string, { count: number; jsonBytes: number; updatedAt: string | null }>();
+  let updatedAt: string | null = null;
+
+  for (const row of groupRows) {
+    const item = row as {
+      collection: string;
+      count: number;
+      json_bytes: unknown;
+      updated_at: string | Date | null;
+    };
+    const ts = item.updated_at ? toIso(item.updated_at) : null;
+    byName.set(item.collection, {
+      count: Number(item.count) || 0,
+      jsonBytes: toByteCount(item.json_bytes),
+      updatedAt: ts,
+    });
+    if (ts && (!updatedAt || ts > updatedAt)) updatedAt = ts;
+  }
+
+  return {
+    allDbBytes: toByteCount(size.all_db_bytes),
+    currentDbBytes: toByteCount(size.current_db_bytes),
+    tableBytes: toByteCount(size.table_bytes),
+    updatedAt,
+    collections: SYNC_COLLECTIONS.map((name) => {
+      const row = byName.get(name);
+      return { name, count: row?.count ?? 0, jsonBytes: row?.jsonBytes ?? 0 };
+    }),
+  };
+}
+
+function toByteCount(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, value);
+  if (typeof value === "bigint") return Math.max(0, Number(value));
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+  }
+  return 0;
+}
+
 export { isExportBundle };

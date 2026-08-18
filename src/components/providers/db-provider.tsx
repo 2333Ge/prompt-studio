@@ -117,7 +117,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     try {
       await unlockSiteAccess(password.trim());
       setPassword("");
-      toast.success("已解锁，正在进入云端模式…");
+      toast.success("接口未锁定，正在进入云端模式…");
       setBootError(null);
       setNeedsUnlock(false);
       setReady(false);

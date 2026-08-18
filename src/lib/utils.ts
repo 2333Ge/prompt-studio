@@ -16,6 +16,22 @@ export function formatDate(date: string | Date): string {
   }).format(typeof date === "string" ? new Date(date) : date);
 }
 
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+/** Binary GB, two decimals — matches Neon console (0.03 / 0.50 GB). */
+export function formatGib(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0.00 GB";
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
 export function formatVersionDate(date: string | Date): string {
   const d = typeof date === "string" ? new Date(date) : date;
   const y = d.getFullYear();

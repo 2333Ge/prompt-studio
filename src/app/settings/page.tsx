@@ -107,7 +107,7 @@ export default function SettingsPage() {
       await unlockSiteAccess(sitePassword.trim());
       setSitePassword("");
       await refreshSiteAccess();
-      toast.success("接口已解锁");
+      toast.success("已切换到在线模式");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "解锁失败");
     } finally {
@@ -120,7 +120,7 @@ export default function SettingsPage() {
     try {
       await lockSiteAccess();
       await refreshSiteAccess();
-      toast.success("接口已锁定");
+      toast.success("已切换到离线模式");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "锁定失败");
     } finally {
@@ -298,7 +298,7 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              当前状态：{siteAccess.unlocked ? "已解锁" : "未解锁"}
+              当前状态：{siteAccess.unlocked ? "未锁定" : "已锁定"}
             </p>
             {siteAccess.unlocked ? (
               <Button variant="outline" disabled={siteAccessBusy} onClick={() => void handleLockSiteAccess()}>

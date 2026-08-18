@@ -11,12 +11,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { usePrivacyStore } from "@/lib/stores";
+import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
+import { getDataSourceMode } from "@/lib/repositories";
 import { cn } from "@/lib/utils";
 
 const navItems = [
   { href: "/prompts", label: "Prompts", icon: Sparkles },
-  { href: "/dashboard", label: "Dashboard", icon: Home },
+  { href: "/dashboard", label: "Dashboard", icon: Home, cloudOnly: true },
   { href: "/categories", label: "Categories", icon: FolderTree },
   { href: "/tags", label: "Tags", icon: Tags },
   { href: "/variables", label: "Variables", icon: Braces },
@@ -31,6 +32,9 @@ export function AppNav() {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const { privacyModeEnabled, registerSecretTap, disablePrivacyMode } = usePrivacyStore();
+  const cloudDataEnabled = useSettingsStore((state) => state.cloudDataEnabled);
+  const cloudActive = cloudDataEnabled || getDataSourceMode() === "cloud";
+  const visibleNavItems = navItems.filter((item) => !item.cloudOnly || cloudActive);
 
   return (
     <header className="flex h-14 items-center justify-between border-b px-4">
@@ -42,7 +46,7 @@ export function AppNav() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-48">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = isNavActive(pathname, item.href);
               return (
@@ -69,7 +73,7 @@ export function AppNav() {
           Prompt Studio
         </button>
         <nav className="hidden items-center gap-1 md:flex">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(pathname, item.href);
             return (
