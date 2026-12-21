@@ -1,6 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import {
   Decoration,
   type DecorationSet,
@@ -61,30 +61,62 @@ const lightTheme = EditorView.theme(
       color: "var(--foreground)",
     },
     ".cm-gutters": {
-      backgroundColor: "var(--muted)",
+      backgroundColor: "var(--background)",
       color: "var(--muted-foreground)",
+      borderRight: "1px solid var(--border)",
     },
     ".cm-activeLine": {
       backgroundColor: "color-mix(in oklch, var(--muted) 55%, transparent)",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "color-mix(in oklch, var(--accent) 80%, transparent)",
+      backgroundColor: "color-mix(in oklch, var(--muted) 55%, transparent)",
+      color: "var(--foreground)",
     },
-    ".cm-cursor": {
+    ".cm-cursor, .cm-dropCursor": {
       borderLeftColor: "var(--foreground)",
     },
   },
   { dark: false },
 );
 
-const darkThemeOverrides = EditorView.theme(
+const darkTheme = EditorView.theme(
   {
     "&": {
-      backgroundColor: "#1e1e1e",
+      backgroundColor: "var(--background)",
+      color: "var(--foreground)",
     },
     ".cm-gutters": {
-      backgroundColor: "#1e1e1e",
-      borderRightColor: "rgba(255, 255, 255, 0.08)",
+      backgroundColor: "var(--background)",
+      color: "var(--muted-foreground)",
+      borderRight: "1px solid var(--border)",
+    },
+    ".cm-activeLine": {
+      backgroundColor: "color-mix(in oklch, var(--muted) 45%, transparent)",
+    },
+    ".cm-activeLineGutter": {
+      backgroundColor: "color-mix(in oklch, var(--muted) 45%, transparent)",
+      color: "var(--foreground)",
+    },
+    ".cm-cursor, .cm-dropCursor": {
+      borderLeftColor: "var(--foreground)",
+    },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+      backgroundColor: "color-mix(in oklch, var(--foreground) 18%, transparent)",
+    },
+    ".cm-panels": {
+      backgroundColor: "var(--card)",
+      color: "var(--foreground)",
+    },
+    ".cm-panels.cm-panels-top": {
+      borderBottom: "1px solid var(--border)",
+    },
+    ".cm-panels.cm-panels-bottom": {
+      borderTop: "1px solid var(--border)",
+    },
+    ".cm-foldPlaceholder": {
+      backgroundColor: "var(--muted)",
+      border: "1px solid var(--border)",
+      color: "var(--muted-foreground)",
     },
   },
   { dark: true },
@@ -92,7 +124,7 @@ const darkThemeOverrides = EditorView.theme(
 
 export function buildThemeExtensions(isDark: boolean): Extension[] {
   if (isDark) {
-    return [sharedLayoutTheme, oneDark, darkThemeOverrides];
+    return [sharedLayoutTheme, darkTheme, syntaxHighlighting(oneDarkHighlightStyle)];
   }
   return [
     sharedLayoutTheme,
