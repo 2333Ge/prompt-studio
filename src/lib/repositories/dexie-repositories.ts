@@ -1,7 +1,15 @@
 import type { Table } from "dexie";
 import { flattenTagName } from "@/lib/db/migrate-tags";
 import { generateId } from "@/lib/utils";
-import { getDb } from "@/lib/db";
+import { getDb, type SyncOutboxEntry } from "@/lib/db";
+import {
+  buildOutboxDeleteEntry,
+  buildOutboxUpsertEntry,
+  isCloudSyncEnabled,
+  recordOutboxDelete,
+  recordOutboxUpsert,
+  schedulePush,
+} from "@/lib/sync/engine";
 import type {
   Category,
   ExportBundle,
@@ -9,6 +17,7 @@ import type {
   Prompt,
   PromptQueryOptions,
   PromptResult,
+  PromptTag,
   PromptVersion,
   PromptWithRelations,
   Tag,
@@ -53,6 +62,7 @@ function sanitizeLocalItem<T extends { id: string }>(
     item as unknown as Record<string, unknown> & { id: string },
   ) as T;
 }
+
 async function hydratePrompt(prompt: Prompt): Promise<PromptWithRelations> {
   const db = getDb();
   const [category, promptTags, schema] = await Promise.all([
@@ -82,24 +92,54 @@ export class DexiePromptRepository implements PromptRepository {
 
   async query(options: PromptQueryOptions = {}): Promise<PromptWithRelations[]> {
     const db = getDb();
-    let prompts = await db.prompts.toArray();
+    const [rawPrompts, categories, tags, promptTags] = await Promise.all([
+      db.prompts.toArray(),
+      db.categories.toArray(),
+      db.tags.toArray(),
+      db.promptTags.toArray(),
+    ]);
 
-    if (!options.includePrivate) {
-      prompts = prompts.filter((prompt) => !prompt.isPrivate);
+    const prompts = options.includePrivate
+      ? rawPrompts
+      : rawPrompts.filter((prompt) => !prompt.isPrivate);
+
+    const categoryMap = new Map<string, Category>(categories.map((cat) => [cat.id, cat]));
+    const tagMap = new Map<string, Tag>(tags.map((tag) => [tag.id, tag]));
+    const tagsByPrompt = new Map<string, Tag[]>();
+
+    for (const link of promptTags) {
+      const tag = tagMap.get(link.tagId);
+      if (!tag) continue;
+      const list = tagsByPrompt.get(link.promptId);
+      if (list) list.push(tag);
+      else tagsByPrompt.set(link.promptId, [tag]);
     }
 
-    const hydrated = await Promise.all(prompts.map(hydratePrompt));
+    const hydrated: PromptWithRelations[] = prompts.map((prompt) => ({
+      ...prompt,
+      category: prompt.categoryId ? (categoryMap.get(prompt.categoryId) ?? null) : null,
+      tags: tagsByPrompt.get(prompt.id) ?? [],
+      schema: null,
+    }));
+
     return filterAndSortPrompts(hydrated, options);
   }
 
   async create(input: Partial<Prompt> & Pick<Prompt, "title">): Promise<PromptWithRelations> {
     const prompt = buildPrompt(input);
-    await getDb().prompts.add(prompt);
+    const db = getDb();
+    const sync = isCloudSyncEnabled();
+    await db.transaction("rw", [db.prompts, db.syncOutbox], async () => {
+      await db.prompts.add(prompt);
+      if (sync) await db.syncOutbox.put(buildOutboxUpsertEntry("prompts", prompt));
+    });
+    if (sync) schedulePush();
     return hydratePrompt(prompt);
   }
 
   async update(id: string, input: Partial<Prompt>): Promise<PromptWithRelations> {
-    const existing = await getDb().prompts.get(id);
+    const db = getDb();
+    const existing = await db.prompts.get(id);
     if (!existing) {
       throw new Error("Prompt not found");
     }
@@ -111,18 +151,56 @@ export class DexiePromptRepository implements PromptRepository {
       updatedAt: nowIso(),
     };
 
-    await getDb().prompts.put(updated);
+    const sync = isCloudSyncEnabled();
+    await db.transaction("rw", [db.prompts, db.syncOutbox], async () => {
+      await db.prompts.put(updated);
+      if (sync) await db.syncOutbox.put(buildOutboxUpsertEntry("prompts", updated));
+    });
+    if (sync) schedulePush();
     return hydratePrompt(updated);
   }
 
   async delete(id: string): Promise<void> {
     const db = getDb();
-    await db.transaction("rw", [db.prompts, db.promptTags, db.versions, db.results], async () => {
-      await db.promptTags.where("promptId").equals(id).delete();
-      await db.versions.where("promptId").equals(id).delete();
-      await db.results.where("promptId").equals(id).delete();
-      await db.prompts.delete(id);
-    });
+    const sync = isCloudSyncEnabled();
+    await db.transaction(
+      "rw",
+      [db.prompts, db.promptTags, db.versions, db.results, db.syncOutbox],
+      async () => {
+        const [links, versions, results] = await Promise.all([
+          db.promptTags.where("promptId").equals(id).primaryKeys(),
+          db.versions.where("promptId").equals(id).primaryKeys(),
+          db.results.where("promptId").equals(id).primaryKeys(),
+        ]);
+
+        await db.promptTags.bulkDelete(links);
+        await db.versions.bulkDelete(versions);
+        await db.results.bulkDelete(results);
+        await db.prompts.delete(id);
+
+        if (sync) {
+          const now = Date.now();
+          const outboxEntries = [
+            ...links.map((linkId, idx) =>
+              buildOutboxDeleteEntry("promptTags", linkId, now + idx * 0.001),
+            ),
+            ...versions.map((verId, idx) =>
+              buildOutboxDeleteEntry("versions", verId, now + (links.length + idx) * 0.001),
+            ),
+            ...results.map((resId, idx) =>
+              buildOutboxDeleteEntry(
+                "results",
+                resId,
+                now + (links.length + versions.length + idx) * 0.001,
+              ),
+            ),
+            buildOutboxDeleteEntry("prompts", id, now + 1),
+          ];
+          await db.syncOutbox.bulkPut(outboxEntries);
+        }
+      },
+    );
+    if (sync) schedulePush();
   }
 
   async duplicate(id: string): Promise<PromptWithRelations> {
@@ -146,16 +224,34 @@ export class DexiePromptRepository implements PromptRepository {
 
   async setTags(promptId: string, tagIds: string[]): Promise<void> {
     const db = getDb();
-    await db.transaction("rw", db.promptTags, async () => {
-      await db.promptTags.where("promptId").equals(promptId).delete();
-      await db.promptTags.bulkAdd(
-        tagIds.map((tagId) => ({
-          id: generateId(),
-          promptId,
-          tagId,
-        })),
-      );
+    const sync = isCloudSyncEnabled();
+    await db.transaction("rw", [db.promptTags, db.syncOutbox], async () => {
+      const oldLinks = await db.promptTags.where("promptId").equals(promptId).toArray();
+      const oldIds = oldLinks.map((link) => link.id);
+      const uniqueTagIds = Array.from(new Set(tagIds));
+      const newLinks: PromptTag[] = uniqueTagIds.map((tagId) => ({
+        id: generateId(),
+        promptId,
+        tagId,
+      }));
+
+      if (oldIds.length > 0) await db.promptTags.bulkDelete(oldIds);
+      if (newLinks.length > 0) await db.promptTags.bulkAdd(newLinks);
+
+      if (sync) {
+        const now = Date.now();
+        const outboxEntries = [
+          ...oldIds.map((id, idx) => buildOutboxDeleteEntry("promptTags", id, now + idx * 0.001)),
+          ...newLinks.map((link, idx) =>
+            buildOutboxUpsertEntry("promptTags", link, now + (oldIds.length + idx) * 0.001),
+          ),
+        ];
+        if (outboxEntries.length > 0) {
+          await db.syncOutbox.bulkPut(outboxEntries);
+        }
+      }
     });
+    if (sync) schedulePush();
   }
 }
 
@@ -167,24 +263,42 @@ export class DexieCategoryRepository implements CategoryRepository {
   async create(name: string): Promise<Category> {
     const category = buildCategory(name);
     await getDb().categories.add(category);
+    await recordOutboxUpsert("categories", category);
     return category;
   }
 
   async update(id: string, name: string): Promise<Category> {
-    const existing = await getDb().categories.get(id);
+    const db = getDb();
+    const existing = await db.categories.get(id);
     if (!existing) throw new Error("Category not found");
     const updated = { ...existing, name };
-    await getDb().categories.put(updated);
+    await db.categories.put(updated);
+    await recordOutboxUpsert("categories", updated);
     return updated;
   }
 
   async delete(id: string): Promise<void> {
     const db = getDb();
-    await db.transaction("rw", [db.categories, db.prompts], async () => {
+    const sync = isCloudSyncEnabled();
+    await db.transaction("rw", [db.categories, db.prompts, db.syncOutbox], async () => {
       const prompts = await db.prompts.where("categoryId").equals(id).toArray();
-      await Promise.all(prompts.map((prompt) => db.prompts.put({ ...prompt, categoryId: null })));
+      const updatedPrompts = prompts.map((prompt) => ({ ...prompt, categoryId: null }));
+      if (updatedPrompts.length > 0) {
+        await db.prompts.bulkPut(updatedPrompts);
+      }
       await db.categories.delete(id);
+
+      if (sync) {
+        const now = Date.now();
+        await db.syncOutbox.bulkPut([
+          ...updatedPrompts.map((prompt, idx) =>
+            buildOutboxUpsertEntry("prompts", prompt, now + idx * 0.001),
+          ),
+          buildOutboxDeleteEntry("categories", id, now + 1),
+        ]);
+      }
     });
+    if (sync) schedulePush();
   }
 
   async findOrCreate(name: string): Promise<Category> {
@@ -208,6 +322,7 @@ export class DexieTagRepository implements TagRepository {
   async create(name: string): Promise<Tag> {
     const tag = buildTag(name);
     await getDb().tags.add(tag);
+    await recordOutboxUpsert("tags", tag);
     return tag;
   }
 
@@ -220,15 +335,29 @@ export class DexieTagRepository implements TagRepository {
 
     const next = prepareTagUpdate(existing, input, await db.tags.toArray());
     await db.tags.put(next);
+    await recordOutboxUpsert("tags", next);
     return next;
   }
 
   async delete(id: string): Promise<void> {
     const db = getDb();
-    await db.transaction("rw", [db.tags, db.promptTags], async () => {
-      await db.promptTags.where("tagId").equals(id).delete();
+    const sync = isCloudSyncEnabled();
+    await db.transaction("rw", [db.tags, db.promptTags, db.syncOutbox], async () => {
+      const linkIds = await db.promptTags.where("tagId").equals(id).primaryKeys();
+      if (linkIds.length > 0) await db.promptTags.bulkDelete(linkIds);
       await db.tags.delete(id);
+
+      if (sync) {
+        const now = Date.now();
+        await db.syncOutbox.bulkPut([
+          ...linkIds.map((linkId, idx) =>
+            buildOutboxDeleteEntry("promptTags", linkId, now + idx * 0.001),
+          ),
+          buildOutboxDeleteEntry("tags", id, now + 1),
+        ]);
+      }
     });
+    if (sync) schedulePush();
   }
 
   async findOrCreate(names: string[]): Promise<Tag[]> {
@@ -261,6 +390,7 @@ export class DexieVersionRepository implements VersionRepository {
   async create(input: Omit<PromptVersion, "id" | "createdAt">): Promise<PromptVersion> {
     const version = buildVersion(input);
     await getDb().versions.add(version);
+    await recordOutboxUpsert("versions", version);
     return version;
   }
 
@@ -273,13 +403,26 @@ export class DexieVersionRepository implements VersionRepository {
     const version = await db.versions.get(id);
     if (!version) return;
 
-    await db.transaction("rw", [db.prompts, db.versions], async () => {
+    const sync = isCloudSyncEnabled();
+    await db.transaction("rw", [db.prompts, db.versions, db.syncOutbox], async () => {
       const prompt = await db.prompts.get(version.promptId);
+      let updatedPrompt: Prompt | null = null;
       if (prompt?.currentVersionId === id) {
-        await db.prompts.update(version.promptId, { currentVersionId: null });
+        updatedPrompt = { ...prompt, currentVersionId: null };
+        await db.prompts.put(updatedPrompt);
       }
       await db.versions.delete(id);
+
+      if (sync) {
+        const now = Date.now();
+        const entries = [buildOutboxDeleteEntry("versions", id, now + 1)];
+        if (updatedPrompt) {
+          entries.unshift(buildOutboxUpsertEntry("prompts", updatedPrompt, now));
+        }
+        await db.syncOutbox.bulkPut(entries);
+      }
     });
+    if (sync) schedulePush();
   }
 }
 
@@ -291,11 +434,13 @@ export class DexieResultRepository implements ResultRepository {
   async create(input: Omit<PromptResult, "id" | "createdAt">): Promise<PromptResult> {
     const result = buildResult(input);
     await getDb().results.add(result);
+    await recordOutboxUpsert("results", result);
     return result;
   }
 
   async delete(id: string): Promise<void> {
     await getDb().results.delete(id);
+    await recordOutboxDelete("results", id);
   }
 
   async getCoverImageUrls(promptIds: string[]): Promise<Record<string, string[]>> {
@@ -332,6 +477,7 @@ export class DexieSchemaRepository implements SchemaRepository {
   ): Promise<VariableSchema> {
     const schema = buildSchema(input);
     await getDb().variableSchemas.add(schema);
+    await recordOutboxUpsert("variableSchemas", schema);
     return schema;
   }
 
@@ -339,15 +485,18 @@ export class DexieSchemaRepository implements SchemaRepository {
     id: string,
     input: Partial<Pick<VariableSchema, "name" | "fields" | "isTemplate">>,
   ): Promise<VariableSchema> {
-    const existing = await getDb().variableSchemas.get(id);
+    const db = getDb();
+    const existing = await db.variableSchemas.get(id);
     if (!existing) throw new Error("Schema not found");
     const updated = { ...existing, ...input, updatedAt: nowIso() };
-    await getDb().variableSchemas.put(updated);
+    await db.variableSchemas.put(updated);
+    await recordOutboxUpsert("variableSchemas", updated);
     return updated;
   }
 
   async delete(id: string): Promise<void> {
     await getDb().variableSchemas.delete(id);
+    await recordOutboxDelete("variableSchemas", id);
   }
 
   async clone(id: string, name?: string): Promise<VariableSchema> {
@@ -402,16 +551,38 @@ export class DexieImportExportRepository implements ImportExportRepository {
     };
   }
 
-  async importBundle(bundle: ExportBundle, strategy: ImportConflictStrategy): Promise<{ imported: number; skipped: number }> {
+  async importBundle(
+    bundle: ExportBundle,
+    strategy: ImportConflictStrategy,
+    options?: { skipOutbox?: boolean },
+  ): Promise<{ imported: number; skipped: number }> {
     const db = getDb();
+    const sync = !options?.skipOutbox && isCloudSyncEnabled();
     let imported = 0;
     let skipped = 0;
 
     await db.transaction(
       "rw",
-      [db.prompts, db.categories, db.tags, db.promptTags, db.variableSchemas, db.versions, db.results],
+      [
+        db.prompts,
+        db.categories,
+        db.tags,
+        db.promptTags,
+        db.variableSchemas,
+        db.versions,
+        db.results,
+        db.syncOutbox,
+      ],
       async () => {
-        const upsert = async <T extends { id: string }>(table: Table<T, string>, item: T) => {
+        const outboxEntries: SyncOutboxEntry[] = [];
+        const now = Date.now();
+        let seq = 0;
+
+        const upsert = async <T extends { id: string }>(
+          table: Table<T, string>,
+          collection: SyncCollection,
+          item: T,
+        ) => {
           const existing = await table.get(item.id);
           if (existing && strategy === "skip") {
             skipped += 1;
@@ -421,40 +592,61 @@ export class DexieImportExportRepository implements ImportExportRepository {
           if (existing && strategy === "rename") {
             const renamed = { ...item, id: generateId() };
             await table.add(renamed);
+            if (sync) {
+              outboxEntries.push(buildOutboxUpsertEntry(collection, renamed, now + seq * 0.001));
+              seq += 1;
+            }
             imported += 1;
             return;
           }
 
           await table.put(item);
+          if (sync) {
+            outboxEntries.push(buildOutboxUpsertEntry(collection, item, now + seq * 0.001));
+            seq += 1;
+          }
           imported += 1;
         };
 
         for (const category of bundle.categories) {
-          await upsert(db.categories, sanitizeLocalItem("categories", category));
+          await upsert(db.categories, "categories", sanitizeLocalItem("categories", category));
         }
         for (const tag of bundle.tags) {
           await upsert(
             db.tags,
+            "tags",
             sanitizeLocalItem("tags", { ...tag, name: flattenTagName(tag.name) }),
           );
         }
         for (const schema of bundle.variableSchemas) {
-          await upsert(db.variableSchemas, sanitizeLocalItem("variableSchemas", schema));
+          await upsert(
+            db.variableSchemas,
+            "variableSchemas",
+            sanitizeLocalItem("variableSchemas", schema),
+          );
         }
         for (const prompt of bundle.prompts) {
-          await upsert(db.prompts, sanitizeLocalItem("prompts", prompt));
+          await upsert(db.prompts, "prompts", sanitizeLocalItem("prompts", prompt));
         }
         for (const promptTag of bundle.promptTags) {
-          await upsert(db.promptTags, sanitizeLocalItem("promptTags", promptTag));
+          await upsert(db.promptTags, "promptTags", sanitizeLocalItem("promptTags", promptTag));
         }
         for (const version of bundle.versions) {
-          await upsert(db.versions, sanitizeLocalItem("versions", version));
+          await upsert(db.versions, "versions", sanitizeLocalItem("versions", version));
         }
         for (const result of bundle.results) {
-          await upsert(db.results, sanitizeLocalItem("results", result));
+          await upsert(db.results, "results", sanitizeLocalItem("results", result));
+        }
+
+        if (sync && outboxEntries.length > 0) {
+          await db.syncOutbox.bulkPut(outboxEntries);
         }
       },
     );
+
+    if (sync && imported > 0) {
+      schedulePush();
+    }
 
     return { imported, skipped };
   }

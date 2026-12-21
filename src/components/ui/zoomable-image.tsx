@@ -67,7 +67,7 @@ export function ZoomableImage({
         aria-label="放大查看图片"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={alt} className={imgClassName} />
+        <img src={src} alt={alt} loading="lazy" decoding="async" className={imgClassName} />
       </button>
       <ImageLightbox
         open={open}
@@ -108,7 +108,7 @@ export function ZoomableImageGallery({
             aria-label="放大查看图片"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={url} alt="" className={imgClassName} />
+            <img src={url} alt="" loading="lazy" decoding="async" className={imgClassName} />
           </button>
         ))}
       </div>

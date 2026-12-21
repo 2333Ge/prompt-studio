@@ -18,7 +18,7 @@ import { formatVersionDate } from "@/lib/utils";
 import { createDefaultField, parseVariables } from "@/lib/variables/parser";
 import type { PromptVersion, VariableFieldDefinition } from "@/types";
 
-const MonacoDiffEditor = dynamic(() => import("@/components/prompt/monaco-diff-editor"), { ssr: false });
+const PromptDiffViewer = dynamic(() => import("@/components/prompt/prompt-diff-viewer"), { ssr: false });
 
 interface VersionPanelProps {
   promptId: string;
@@ -171,9 +171,9 @@ export function VersionPanel({ promptId, currentContent, onRollback }: VersionPa
               </div>
             </div>
           )}
-          {compareVersion && (
+          {diffOpen && compareVersion && (
             <div className="h-[65vh]">
-              <MonacoDiffEditor original={compareVersion.content} modified={currentContent} />
+              <PromptDiffViewer original={compareVersion.content} modified={currentContent} />
             </div>
           )}
         </DialogContent>

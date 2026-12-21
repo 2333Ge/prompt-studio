@@ -16,7 +16,12 @@ import {
   setCloudAuthHandler,
   switchToOfflineLocal,
 } from "@/lib/sync/cloud-runtime";
-import { fetchDataStatus } from "@/lib/sync/client";
+import {
+  hasLocalSyncCursor,
+  loadSyncMetaIntoStore,
+  startAutoSyncListeners,
+  syncNow,
+} from "@/lib/sync/engine";
 import { toast } from "sonner";
 
 async function waitForSettingsHydration() {
@@ -42,11 +47,12 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    let stopAutoSync: (() => void) | null = null;
 
     setCloudAuthHandler(() => {
       if (switchingOffline.current) return;
-      toast.error("接口认证失效", {
-        description: "可到设置重新解锁，或切换到本地模式继续使用（本机数据可能不是最新）",
+      toast.error("云同步认证失效", {
+        description: "可到设置重新解锁，或切换到纯本地模式（本机数据已完整保留）",
         duration: 12000,
         action: {
           label: "切换到本地",
@@ -54,10 +60,13 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
             if (switchingOffline.current) return;
             switchingOffline.current = true;
             toast.message("正在切换到本地模式…");
-            void switchToOfflineLocal().catch((error) => {
-              switchingOffline.current = false;
-              toast.error(error instanceof Error ? error.message : "切换失败");
-            });
+            void switchToOfflineLocal()
+              .catch((error) => {
+                toast.error(error instanceof Error ? error.message : "切换失败");
+              })
+              .finally(() => {
+                switchingOffline.current = false;
+              });
           },
         },
       });
@@ -68,12 +77,33 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         await waitForSettingsHydration();
         if (cancelled) return;
 
+        // Local-first: open IndexedDB immediately (~5-10ms).
+        await getDb().open();
+        await migrateFlatTagNames();
+        if (cancelled) return;
+
         const cloudEnabled = useSettingsStore.getState().cloudDataEnabled;
         setCloudBoot(cloudEnabled);
         if (cloudEnabled) {
-          await fetchDataStatus();
-          if (cancelled) return;
           activateCloudMode();
+          await loadSyncMetaIntoStore();
+          stopAutoSync = startAutoSyncListeners();
+
+          const hasCursor = await hasLocalSyncCursor();
+          if (hasCursor) {
+            // Returning user: unblock UI instantly, sync deltas in background!
+            setBootError(null);
+            setNeedsUnlock(false);
+            setReady(true);
+            void syncNow().catch(() => {
+              // Status pill + toast handle auth/network issues without blocking UI.
+            });
+            return;
+          }
+
+          // First-time cloud setup on this browser: run one initial snapshot pull.
+          await syncNow({ forceFull: true });
+          if (cancelled) return;
           setBootError(null);
           setNeedsUnlock(false);
           setReady(true);
@@ -81,8 +111,6 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         }
 
         setDataSourceMode("local");
-        await getDb().open();
-        await migrateFlatTagNames();
         await seedIfEmpty();
         if (cancelled) return;
         setReady(true);
@@ -92,7 +120,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
         const message = error instanceof Error ? error.message : "初始化失败";
         if (message === "SITE_ACCESS_REQUIRED") {
           setNeedsUnlock(true);
-          setBootError("云端数据需要先解锁站点接口。");
+          setBootError("首次启用云同步需要先解锁站点接口。");
         } else {
           setNeedsUnlock(false);
           setBootError(message);
@@ -104,6 +132,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       cancelled = true;
+      stopAutoSync?.();
       setCloudAuthHandler(null);
     };
   }, []);
@@ -117,17 +146,17 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     try {
       await unlockSiteAccess(password.trim());
       setPassword("");
-      toast.success("接口未锁定，正在进入云端模式…");
+      toast.success("接口已解锁，正在同步数据…");
       setBootError(null);
       setNeedsUnlock(false);
       setReady(false);
-      await fetchDataStatus();
       activateCloudMode();
+      await syncNow({ forceFull: true });
       setReady(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "解锁失败");
       setNeedsUnlock(true);
-      setBootError("云端数据需要先解锁站点接口。");
+      setBootError("首次启用云同步需要先解锁站点接口。");
     } finally {
       setUnlockBusy(false);
     }
@@ -136,10 +165,15 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
   const handleUseLocalOffline = async () => {
     setOfflineBusy(true);
     try {
-      toast.message("正在切换到本地模式…");
       await switchToOfflineLocal();
+      setBootError(null);
+      setNeedsUnlock(false);
+      setCloudBoot(false);
+      setReady(true);
+      toast.success("已切换到本地模式");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "切换失败");
+    } finally {
       setOfflineBusy(false);
     }
   };
@@ -165,7 +199,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
             </div>
             <Button disabled={unlockBusy || offlineBusy} onClick={() => void handleUnlockAndRetry()}>
               {unlockBusy ? <Spinner /> : null}
-              {unlockBusy ? "解锁中…" : "解锁并进入云端"}
+              {unlockBusy ? "解锁中…" : "解锁并同步云端"}
             </Button>
             <Button
               variant="outline"
@@ -176,7 +210,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
               {offlineBusy ? "切换中…" : "使用本地数据继续"}
             </Button>
             <p className="text-xs text-muted-foreground">
-              本地模式不读写云端；若长期只用云端，本机数据可能为空或不是最新。
+              本地模式直接读写本机 IndexedDB；解锁后将在后台自动与 Neon 增量同步。
             </p>
           </div>
         ) : null}
@@ -188,7 +222,7 @@ export function DbProvider({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
         <Spinner className="h-6 w-6" />
-        <p>{cloudBoot ? "正在连接云端…" : "正在初始化本地数据库…"}</p>
+        <p>{cloudBoot ? "正在首次同步云端数据…" : "正在打开本地数据库…"}</p>
       </div>
     );
   }

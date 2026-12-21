@@ -24,9 +24,10 @@ export const POST = withSiteAccess(async (request: Request) => {
   }
 
   try {
-    const { updatedAt } = await importExportBundle(bundle);
+    const { updatedAt, cursor } = await importExportBundle(bundle);
     return NextResponse.json({
       updatedAt,
+      cursor,
       promptCount: bundle.prompts.length,
       tagCount: bundle.tags.length,
     });

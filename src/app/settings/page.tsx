@@ -24,11 +24,12 @@ import { getDataSourceMode, importExportRepository } from "@/lib/repositories";
 import { getEnvApiKey, resolveTextModel, TEXT_MODELS } from "@/lib/siliconflow/models";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
 import {
-  activateCloudMode,
   deactivateCloudModeToLocal,
+  enableCloudSyncRuntime,
   switchToOfflineLocal,
 } from "@/lib/sync/cloud-runtime";
 import { fetchDataStatus, importDataBundle, type DataStatus } from "@/lib/sync/client";
+import { syncNow, useSyncStore } from "@/lib/sync/engine";
 import { bundleHasData, emptyExportBundle } from "@/lib/sync/bundle";
 import type { ExportBundle, ImportConflictStrategy } from "@/types";
 import { toast } from "sonner";
@@ -54,7 +55,6 @@ export default function SettingsPage() {
     cloudDataEnabled,
     setSiliconflowApiKey,
     setSiliconflowTextModel,
-    enableCloudData,
     disableCloudData,
   } = useSettingsStore();
   const envApiKey = getEnvApiKey();
@@ -66,8 +66,12 @@ export default function SettingsPage() {
   const [siteAccessBusy, setSiteAccessBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<DataStatus | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const liveSyncStatus = useSyncStore((state) => state.status);
+  const pendingCount = useSyncStore((state) => state.pendingCount);
+  const lastSyncedAt = useSyncStore((state) => state.lastSyncedAt);
 
   const refreshSiteAccess = async () => {
     setSiteAccess(await fetchSiteAccessStatus());
@@ -160,13 +164,6 @@ export default function SettingsPage() {
     }
   };
 
-  const finishEnableCloud = () => {
-    activateCloudMode();
-    enableCloudData();
-    toast.success("已启用云端数据（按集合读写远程）");
-    window.location.reload();
-  };
-
   const handleEnableCloud = async () => {
     if (siteAccess?.protectionEnabled && !siteAccess.unlocked) {
       toast.error("请先解锁站点接口，以确认是你本人");
@@ -181,17 +178,35 @@ export default function SettingsPage() {
     try {
       const status = await fetchDataStatus();
       if (statusHasData(status)) {
-        finishEnableCloud();
+        await enableCloudSyncRuntime({ forceFull: true });
+        toast.success("已启用本地优先云同步，已拉取远程数据");
+        await refreshSyncStatus();
         return;
       }
 
       const local = await importExportRepository.exportAll(true);
-      await importDataBundle(bundleHasData(local) ? local : emptyExportBundle());
-      finishEnableCloud();
+      const uploaded = await importDataBundle(bundleHasData(local) ? local : emptyExportBundle());
+      await enableCloudSyncRuntime({ uploadedCursor: uploaded.cursor });
+      toast.success("已启用本地优先云同步，并上传本地数据");
+      await refreshSyncStatus();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "启用失败");
     } finally {
       setCloudBusy(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (syncingNow) return;
+    setSyncingNow(true);
+    try {
+      await syncNow();
+      await refreshSyncStatus();
+      toast.success("同步完成");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "同步失败");
+    } finally {
+      setSyncingNow(false);
     }
   };
 
@@ -209,12 +224,13 @@ export default function SettingsPage() {
           await switchToOfflineLocal();
           return;
         }
+      } else {
+        disableCloudData();
       }
-      disableCloudData();
-      toast.success("已关闭云端数据，改用本地数据库");
-      window.location.reload();
+      toast.success("已关闭云同步，保留本地全部数据");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "关闭失败");
+    } finally {
       setCloudBusy(false);
     }
   };
@@ -362,10 +378,10 @@ export default function SettingsPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Cloud className="h-4 w-4" />
-              使用云端数据
+              云端增量同步
             </CardTitle>
             <CardDescription>
-              开启后按集合读写 Neon（例如 Tags 页只请求 tags）；关闭则回退本地 IndexedDB。每个浏览器需启用一次。
+              本地优先：所有操作直接读写本机 IndexedDB（毫秒级响应），开启后在后台与 Neon 增量同步。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -376,28 +392,40 @@ export default function SettingsPage() {
             ) : cloudActive ? (
               <>
                 <p className="text-sm text-muted-foreground">
-                  已启用（按集合读写远程）。{snapshotSummary(syncStatus)}
+                  已启用（状态：{liveSyncStatus}
+                  {pendingCount > 0 ? ` · 待推送 ${pendingCount} 条` : ""}
+                  {lastSyncedAt ? ` · 上次同步 ${new Date(lastSyncedAt).toLocaleString()}` : ""}
+                  ）。远程：{snapshotSummary(syncStatus)}
                 </p>
-                <Button
-                  variant="outline"
-                  disabled={cloudBusy}
-                  onClick={() => void handleDisableCloud()}
-                >
-                  {cloudBusy ? <Spinner /> : null}
-                  {cloudBusy ? "处理中…" : "关闭云端数据"}
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={syncingNow || cloudBusy}
+                    onClick={() => void handleSyncNow()}
+                  >
+                    {syncingNow ? <Spinner /> : <Cloud className="h-4 w-4" />}
+                    {syncingNow ? "同步中…" : "立即同步"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={cloudBusy || syncingNow}
+                    onClick={() => void handleDisableCloud()}
+                  >
+                    {cloudBusy ? <Spinner /> : null}
+                    {cloudBusy ? "处理中…" : "关闭云同步"}
+                  </Button>
+                </div>
               </>
             ) : (
               <>
                 <p className="text-sm text-muted-foreground">
                   远程：{snapshotSummary(syncStatus)}
                   {(statusHasData(syncStatus)
-                    ? "。启用后直接使用远程，各页面按需拉取。"
+                    ? "。启用后首次拉取快照，之后仅增量同步。"
                     : "。启用后若远程为空，会把本地数据上传一次。")}
                 </p>
                 <Button disabled={cloudBusy} onClick={() => void handleEnableCloud()}>
                   {cloudBusy ? <Spinner /> : <Cloud className="h-4 w-4" />}
-                  {cloudBusy ? "启用中…" : "启用云端数据"}
+                  {cloudBusy ? "启用中…" : "启用云同步"}
                 </Button>
               </>
             )}

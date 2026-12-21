@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import type { SyncCollection } from "@/lib/sync/collections";
 import type {
   Category,
   Prompt,
@@ -9,6 +10,21 @@ import type {
   VariableSchema,
 } from "@/types";
 
+export interface SyncOutboxEntry {
+  /** `${collection}:${entityId}` so rapid edits coalesce cleanly. */
+  key: string;
+  collection: SyncCollection;
+  entityId: string;
+  op: "upsert" | "delete";
+  payload?: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface SyncMetaEntry {
+  key: string;
+  value: unknown;
+}
+
 export class PromptStudioDB extends Dexie {
   prompts!: Table<Prompt, string>;
   categories!: Table<Category, string>;
@@ -17,6 +33,8 @@ export class PromptStudioDB extends Dexie {
   variableSchemas!: Table<VariableSchema, string>;
   versions!: Table<PromptVersion, string>;
   results!: Table<PromptResult, string>;
+  syncOutbox!: Table<SyncOutboxEntry, string>;
+  syncMeta!: Table<SyncMetaEntry, string>;
 
   constructor() {
     super("PromptStudioDB");
@@ -67,7 +85,7 @@ export class PromptStudioDB extends Dexie {
       })
       .upgrade(async (tx) => {
         const { sanitizeEntityForClient } = await import("@/lib/sync/sanitize");
-        const slim = async <T extends { id: string }>(
+        const slim = async (
           tableName:
             | "prompts"
             | "categories"
@@ -103,6 +121,18 @@ export class PromptStudioDB extends Dexie {
         await slim("versions", "versions");
         await slim("results", "results");
       });
+
+    this.version(5).stores({
+      prompts: "id, title, categoryId, isFavorite, isPrivate, updatedAt, schemaId, currentVersionId",
+      categories: "id, name",
+      tags: "id, name",
+      promptTags: "id, promptId, tagId, [promptId+tagId]",
+      variableSchemas: "id, name, updatedAt, isTemplate",
+      versions: "id, promptId, createdAt",
+      results: "id, promptId, modelName, createdAt",
+      syncOutbox: "key, collection, entityId, updatedAt",
+      syncMeta: "key",
+    });
   }
 }
 

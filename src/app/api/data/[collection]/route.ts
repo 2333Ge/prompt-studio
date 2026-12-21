@@ -41,17 +41,12 @@ export const GET = withSiteAccess(async (request: Request, context: RouteContext
       return NextResponse.json({ item });
     }
 
-    let items = await listEntities<Record<string, unknown> & { id: string }>(collection);
     const promptId = url.searchParams.get("promptId");
-    if (promptId && (collection === "promptTags" || collection === "versions" || collection === "results")) {
-      items = items.filter((item) => item.promptId === promptId);
-    }
-    if (collection === "variableSchemas" && url.searchParams.get("template") === "1") {
-      items = items.filter((item) => Boolean(item.isTemplate));
-    }
-    if (collection === "prompts" && url.searchParams.get("includePrivate") !== "1") {
-      items = items.filter((item) => !item.isPrivate);
-    }
+    const items = await listEntities<Record<string, unknown> & { id: string }>(collection, {
+      promptId,
+      templateOnly: collection === "variableSchemas" && url.searchParams.get("template") === "1",
+      excludePrivate: collection === "prompts" && url.searchParams.get("includePrivate") !== "1",
+    });
 
     return NextResponse.json({ items });
   } catch (error) {

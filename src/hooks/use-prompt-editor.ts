@@ -149,47 +149,89 @@ export function usePromptEditor(promptId: string) {
     return () => reset();
   }, [reset]);
 
-  useEffect(() => {
-    if (!prompt) return;
-    if (loadedFieldsKey.current === prompt.id) return;
-
-    const keys = parseVariables(prompt.content);
-    void resolveFieldsForKeys(keys).then((resolved) => {
-      const fields = fieldsForKeys(keys, prompt.schema?.fields, resolved);
-      setBaselineFields(fields);
-      setDraftFields(fields);
-      loadedFieldsKey.current = prompt.id;
-    });
-  }, [prompt, setBaselineFields, setDraftFields]);
-
   const parsedVariables = useMemo(() => parseVariables(content), [content]);
   const variableKey = useMemo(() => parsedVariables.join("\0"), [parsedVariables]);
 
   useEffect(() => {
-    if (parsedVariables.length === 0) return;
+    if (!prompt) return;
+
+    const isInitialLoad = loadedFieldsKey.current !== prompt.id;
+    const prevSet = new Set(prevParsedVariablesRef.current);
+    const newlyAdded = parsedVariables.filter((name) => !prevSet.has(name));
+    const isInitialHydration = prevParsedVariablesRef.current.length === 0;
+    prevParsedVariablesRef.current = parsedVariables;
+
+    if (!isInitialLoad && newlyAdded.length === 0) return;
 
     let cancelled = false;
     void (async () => {
-      const resolved = await resolveFieldsForKeys(parsedVariables);
+      const keysToResolve = isInitialLoad
+        ? Array.from(new Set([...parseVariables(prompt.content), ...parsedVariables]))
+        : newlyAdded;
+      const resolved =
+        keysToResolve.length > 0 ? await resolveFieldsForKeys(keysToResolve) : {};
       if (cancelled) return;
-      const schemaFields = prompt?.schema?.fields;
-      setDraftFields((current) => {
-        const next = { ...current };
-        let changed = false;
-        for (const name of parsedVariables) {
-          if (!(name in next)) {
-            next[name] = schemaFields?.[name] ?? resolved[name];
-            changed = true;
+
+      const schemaFields = prompt.schema?.fields;
+      if (isInitialLoad) {
+        const promptKeys = parseVariables(prompt.content);
+        const initialFields = fieldsForKeys(promptKeys, schemaFields, resolved);
+        setBaselineFields(initialFields);
+        setDraftFields((current) => {
+          const next = { ...initialFields, ...current };
+          for (const name of parsedVariables) {
+            if (!(name in next)) {
+              next[name] = schemaFields?.[name] ?? resolved[name];
+            }
           }
+          return next;
+        });
+        loadedFieldsKey.current = prompt.id;
+      } else if (newlyAdded.length > 0) {
+        setDraftFields((current) => {
+          const next = { ...current };
+          let changed = false;
+          for (const name of newlyAdded) {
+            if (!(name in next)) {
+              next[name] = schemaFields?.[name] ?? resolved[name];
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      }
+
+      if (newlyAdded.length > 0) {
+        const currentValues = useUIStore.getState().variableValues;
+        const defaults: Record<string, unknown> = {};
+        for (const name of newlyAdded) {
+          // 只补缺失键，绝不覆盖已有/已保存的值
+          if (name in currentValues) continue;
+          defaults[name] =
+            schemaFields?.[name]?.default ??
+            resolved[name]?.default ??
+            "";
         }
-        return changed ? next : current;
-      });
+        if (Object.keys(defaults).length > 0) {
+          if (isInitialHydration) {
+            setBaselineVariableValues((prev) => ({ ...prev, ...defaults }));
+          }
+          mergeVariableValues(defaults);
+        }
+      }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [parsedVariables, prompt?.schema?.fields, setDraftFields]);
+  }, [
+    prompt,
+    parsedVariables,
+    variableKey,
+    mergeVariableValues,
+    setBaselineFields,
+    setDraftFields,
+  ]);
 
   useEffect(() => {
     setVariableValues((current) => {
@@ -203,38 +245,6 @@ export function usePromptEditor(promptId: string) {
       return next;
     });
   }, [content, setVariableValues]);
-
-  useEffect(() => {
-    const prevSet = new Set(prevParsedVariablesRef.current);
-    const newlyAdded = parsedVariables.filter((name) => !prevSet.has(name));
-    // 首次解析时自动补默认值，不算用户修改
-    const isInitialHydration = prevParsedVariablesRef.current.length === 0;
-    prevParsedVariablesRef.current = parsedVariables;
-
-    if (newlyAdded.length === 0) return;
-
-    void (async () => {
-      const resolved = await resolveFieldsForKeys(newlyAdded);
-      const schemaFields = prompt?.schema?.fields;
-      const currentValues = useUIStore.getState().variableValues;
-      const defaults: Record<string, unknown> = {};
-      for (const name of newlyAdded) {
-        // 只补缺失键，绝不覆盖已有/已保存的值
-        if (name in currentValues) continue;
-        defaults[name] =
-          schemaFields?.[name]?.default ??
-          draftFields[name]?.default ??
-          resolved[name]?.default ??
-          "";
-      }
-      if (Object.keys(defaults).length === 0) return;
-
-      if (isInitialHydration) {
-        setBaselineVariableValues((prev) => ({ ...prev, ...defaults }));
-      }
-      mergeVariableValues(defaults);
-    })();
-  }, [draftFields, mergeVariableValues, parsedVariables, prompt?.schema?.fields]);
 
   const filledContent = useMemo(
     () => fillTemplate(content, variableValues, draftFields),
@@ -300,8 +310,12 @@ export function usePromptEditor(promptId: string) {
   const [savingVersion, setSavingVersion] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
 
-  const handleSavePrompt = useCallback(async () => {
+  const handleSavePrompt = useCallback(async (overrideContent?: string) => {
     if (!prompt || saving) return;
+    const finalContent = overrideContent ?? content;
+    if (overrideContent !== undefined && overrideContent !== content) {
+      setContent(overrideContent);
+    }
     setSaving(true);
     try {
       let finalCategoryId = categoryId;
@@ -313,18 +327,18 @@ export function usePromptEditor(promptId: string) {
         setCategoryId(category.id);
       }
 
-      const savedVariableValues = pickVariableValues(content, variableValues);
+      const savedVariableValues = pickVariableValues(finalContent, variableValues);
       const schemaId = await persistLocalFieldsForPrompt({
         promptTitle: title,
         schemaId: prompt.schemaId,
         existingSchema: prompt.schema,
-        variableKeys: parseVariables(content),
+        variableKeys: parseVariables(finalContent),
         draftFields,
       });
 
       await promptRepository.update(prompt.id, {
         title,
-        content,
+        content: finalContent,
         notes,
         categoryId: finalCategoryId,
         isFavorite,
@@ -368,6 +382,7 @@ export function usePromptEditor(promptId: string) {
     tags,
     selectedTagIds,
     newTagNames,
+    setContent,
     setNewCategoryName,
     setCategoryId,
     setSelectedTagIds,
@@ -377,17 +392,21 @@ export function usePromptEditor(promptId: string) {
     refresh,
   ]);
 
-  const handleSaveVersion = useCallback(async () => {
+  const handleSaveVersion = useCallback(async (overrideContent?: string) => {
     if (!prompt || savingVersion) return;
+    const finalContent = overrideContent ?? content;
+    if (overrideContent !== undefined && overrideContent !== content) {
+      setContent(overrideContent);
+    }
     setSavingVersion(true);
     try {
       const version = await versionRepository.create({
         promptId: prompt.id,
-        content,
+        content: finalContent,
         note: versionNote,
       });
       await promptRepository.update(prompt.id, {
-        content,
+        content: finalContent,
         currentVersionId: version.id,
       });
       setVersionDialogOpen(false);
@@ -401,6 +420,7 @@ export function usePromptEditor(promptId: string) {
     savingVersion,
     content,
     versionNote,
+    setContent,
     setVersionDialogOpen,
     setVersionNote,
     refresh,

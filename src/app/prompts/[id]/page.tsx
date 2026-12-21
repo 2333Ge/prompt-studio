@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useParams } from "next/navigation";
 import { Copy, CopyPlus, Eye, History, Lock, Save, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,9 +36,9 @@ import { InsertVariablePicker } from "@/components/prompt/insert-variable-picker
 import { InsertPromptDialog } from "@/components/prompt/insert-prompt-dialog";
 import { AiQuickLaunchFab } from "@/components/prompt/ai-quick-launch-fab";
 import { PromptDetailSkeleton } from "@/components/loading/skeletons";
-import type { MonacoEditorHandle } from "@/components/prompt/monaco-editor";
+import type { PromptEditorHandle } from "@/components/prompt/prompt-editor";
 
-const MonacoEditor = dynamic(() => import("@/components/prompt/monaco-editor"), { ssr: false });
+const PromptEditor = dynamic(() => import("@/components/prompt/prompt-editor"), { ssr: false });
 
 export default function PromptEditorPage() {
   const params = useParams<{ id: string }>();
@@ -48,7 +48,33 @@ export default function PromptEditorPage() {
 
   const editor = usePromptEditor(params.id);
   const { sidebarWidth, isResizing, containerRef, onResizeStart } = useResizableSidebar();
-  const editorHandleRef = useRef<MonacoEditorHandle | null>(null);
+  const editorHandleRef = useRef<PromptEditorHandle | null>(null);
+  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([editorPanelTab]));
+
+  useEffect(() => {
+    setVisitedTabs((current) => {
+      if (current.has(editorPanelTab)) return current;
+      const next = new Set(current);
+      next.add(editorPanelTab);
+      return next;
+    });
+  }, [editorPanelTab]);
+
+  const handleTabChange = (value: string) => {
+    const tab = value as typeof editorPanelTab;
+    setVisitedTabs((current) => {
+      if (current.has(tab)) return current;
+      const next = new Set(current);
+      next.add(tab);
+      return next;
+    });
+    setEditorPanelTab(tab);
+  };
+
+  const getLatestContent = () => {
+    editorHandleRef.current?.flush();
+    return editorHandleRef.current?.getValue();
+  };
 
   if (editor.loading) {
     return <PromptDetailSkeleton />;
@@ -94,7 +120,10 @@ export default function PromptEditorPage() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void editor.handleSavePrompt()} disabled={editor.saving}>
+          <Button
+            onClick={() => void editor.handleSavePrompt(getLatestContent())}
+            disabled={editor.saving}
+          >
             {editor.saving ? <Spinner /> : <Save className="h-4 w-4" />}
             {editor.saving ? "保存中…" : "保存"}
           </Button>
@@ -171,10 +200,11 @@ export default function PromptEditorPage() {
 
           <div className="relative min-h-[40dvh] flex-1 overflow-hidden lg:min-h-0">
             <div className="absolute inset-0">
-              <MonacoEditor
+              <PromptEditor
                 key={`${prompt.id}-${editor.editorKey}`}
                 defaultValue={editor.content}
                 onChange={editor.setContent}
+                onSave={() => void editor.handleSavePrompt(editorHandleRef.current?.getValue())}
                 onReady={(handle) => {
                   editorHandleRef.current = handle;
                 }}
@@ -195,7 +225,7 @@ export default function PromptEditorPage() {
         >
           <Tabs
             value={editorPanelTab}
-            onValueChange={(value) => setEditorPanelTab(value as typeof editorPanelTab)}
+            onValueChange={handleTabChange}
             className="flex flex-col lg:min-h-0 lg:flex-1"
           >
             <TabsList className="grid w-full shrink-0 grid-cols-6">
@@ -208,58 +238,68 @@ export default function PromptEditorPage() {
             </TabsList>
             <TabsContent
               value="variables"
-              forceMount
               className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
+              forceMount={visitedTabs.has("variables") || undefined}
             >
-              <VariableFormPanel
-                prompt={prompt}
-                variableKey={editor.variableKey}
-                fields={editor.draftFields}
-              />
+              {visitedTabs.has("variables") ? (
+                <VariableFormPanel
+                  prompt={prompt}
+                  variableKey={editor.variableKey}
+                  fields={editor.draftFields}
+                />
+              ) : null}
             </TabsContent>
             <TabsContent
               value="schema"
-              forceMount
               className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
+              forceMount={visitedTabs.has("schema") || undefined}
             >
-              <SchemaEditorPanel
-                variableKey={editor.variableKey}
-                fields={editor.draftFields}
-                onFieldsChange={editor.setDraftFields}
-                onFieldSaved={editor.handleGlobalFieldSaved}
-              />
+              {visitedTabs.has("schema") ? (
+                <SchemaEditorPanel
+                  variableKey={editor.variableKey}
+                  fields={editor.draftFields}
+                  onFieldsChange={editor.setDraftFields}
+                  onFieldSaved={editor.handleGlobalFieldSaved}
+                />
+              ) : null}
             </TabsContent>
             <TabsContent
               value="versions"
-              forceMount
               className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
+              forceMount={visitedTabs.has("versions") || undefined}
             >
-              <VersionPanel
-                promptId={prompt.id}
-                currentContent={editor.content}
-                onRollback={editor.handleRollback}
-              />
+              {visitedTabs.has("versions") ? (
+                <VersionPanel
+                  promptId={prompt.id}
+                  currentContent={editor.content}
+                  onRollback={editor.handleRollback}
+                />
+              ) : null}
             </TabsContent>
             <TabsContent
               value="results"
-              forceMount
               className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
+              forceMount={visitedTabs.has("results") || undefined}
             >
-              <ResultPanel promptId={prompt.id} />
+              {visitedTabs.has("results") ? <ResultPanel promptId={prompt.id} /> : null}
             </TabsContent>
             <TabsContent
               value="translation"
-              forceMount
               className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
+              forceMount={visitedTabs.has("translation") || undefined}
             >
-              <TranslationPanel content={editor.filledContent || editor.content} />
+              {visitedTabs.has("translation") ? (
+                <TranslationPanel content={editor.filledContent || editor.content} />
+              ) : null}
             </TabsContent>
             <TabsContent
               value="review"
-              forceMount
               className="mt-4 data-[state=inactive]:hidden lg:min-h-0 lg:flex-1 lg:overflow-auto"
+              forceMount={visitedTabs.has("review") || undefined}
             >
-              <ReviewPanel content={editor.filledContent || editor.content} />
+              {visitedTabs.has("review") ? (
+                <ReviewPanel content={editor.filledContent || editor.content} />
+              ) : null}
             </TabsContent>
           </Tabs>
         </aside>
@@ -283,7 +323,10 @@ export default function PromptEditorPage() {
             <Button variant="outline" onClick={() => editor.setVersionDialogOpen(false)}>
               取消
             </Button>
-            <Button onClick={() => void editor.handleSaveVersion()} disabled={editor.savingVersion}>
+            <Button
+              onClick={() => void editor.handleSaveVersion(getLatestContent())}
+              disabled={editor.savingVersion}
+            >
               {editor.savingVersion ? <Spinner /> : null}
               {editor.savingVersion ? "保存中…" : "保存版本"}
             </Button>

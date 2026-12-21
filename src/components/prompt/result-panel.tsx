@@ -196,7 +196,7 @@ export function ResultPanel({ promptId }: ResultPanelProps) {
                 {imageUrls.map((url) => (
                   <div key={url} className="group relative overflow-hidden rounded-lg border">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={url} alt="" className="h-20 w-20 object-cover" />
+                    <img src={url} alt="" loading="lazy" decoding="async" className="h-20 w-20 object-cover" />
                     <button
                       type="button"
                       className="absolute right-1 top-1 rounded bg-background/90 p-1 text-muted-foreground opacity-0 transition group-hover:opacity-100"

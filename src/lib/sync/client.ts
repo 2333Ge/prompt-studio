@@ -1,7 +1,7 @@
 import { isSiteAccessRequiredResponse } from "@/lib/auth/client";
 import { assertResponseOk, requestSameOrigin } from "@/lib/http/client";
 import { notifyCloudAuthRequired } from "@/lib/sync/cloud-auth";
-import type { SyncCollection } from "@/lib/sync/collections";
+import type { SyncMutation, SyncPullResponse, SyncPushResponse } from "@/lib/sync/types";
 import type { ExportBundle } from "@/types";
 
 export interface DataStatus {
@@ -11,27 +11,6 @@ export interface DataStatus {
   tagCount?: number;
   categoryCount?: number;
   schemaCount?: number;
-}
-
-const listCache = new Map<string, { id: string }[]>();
-
-function listCacheKey(collection: SyncCollection, query?: Record<string, string>) {
-  const params = new URLSearchParams(query);
-  const qs = params.toString();
-  return qs ? `${collection}?${qs}` : collection;
-}
-
-function invalidateListCache(collection?: SyncCollection) {
-  if (!collection) {
-    listCache.clear();
-    return;
-  }
-  const prefix = `${collection}`;
-  for (const key of listCache.keys()) {
-    if (key === prefix || key.startsWith(`${prefix}?`)) {
-      listCache.delete(key);
-    }
-  }
 }
 
 async function requestJson(input: string, init?: RequestInit) {
@@ -56,69 +35,48 @@ export async function fetchDataStatus(): Promise<DataStatus> {
   };
 }
 
-export async function listCollection<T extends { id: string }>(
-  collection: SyncCollection,
-  query?: Record<string, string>,
-): Promise<T[]> {
-  const key = listCacheKey(collection, query);
-  const cached = listCache.get(key);
-  if (cached) return cached as T[];
-
-  const params = new URLSearchParams(query);
-  const qs = params.toString();
-  const { response, payload } = await requestJson(
-    `/api/data/${collection}${qs ? `?${qs}` : ""}`,
-  );
-  assertResponseOk(response, payload, `读取 ${collection} 失败`);
-  const items = (payload?.items as T[]) ?? [];
-  listCache.set(key, items);
-  return items;
-}
-
-export async function getCollectionItem<T extends { id: string }>(
-  collection: SyncCollection,
-  id: string,
-): Promise<T | null> {
-  const { response, payload } = await requestJson(
-    `/api/data/${collection}?id=${encodeURIComponent(id)}`,
-  );
-  if (response.status === 404) return null;
-  assertResponseOk(response, payload, "读取失败");
-  return (payload?.item as T) ?? null;
-}
-
-export async function upsertCollectionItem<T extends { id: string }>(
-  collection: SyncCollection,
-  item: T,
-): Promise<T> {
-  const { response, payload } = await requestJson(`/api/data/${collection}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ item }),
+export async function pullSyncChanges(since: number): Promise<SyncPullResponse> {
+  const { response, payload } = await requestJson(`/api/sync/pull?since=${encodeURIComponent(String(since))}`, {
+    cache: "no-store",
   });
-  assertResponseOk(response, payload, "保存失败");
-  invalidateListCache();
-  return (payload?.item as T) ?? item;
+  assertResponseOk(response, payload, "同步拉取失败");
+  return {
+    full: Boolean(payload?.full),
+    cursor: Number(payload?.cursor ?? 0),
+    changes: Array.isArray(payload?.changes) ? (payload.changes as SyncPullResponse["changes"]) : [],
+  };
 }
 
-export async function deleteCollectionItem(collection: SyncCollection, id: string): Promise<void> {
-  const { response, payload } = await requestJson(
-    `/api/data/${collection}?id=${encodeURIComponent(id)}`,
-    { method: "DELETE" },
-  );
-  assertResponseOk(response, payload, "删除失败");
-  invalidateListCache();
+export async function pushSyncChanges(
+  mutations: SyncMutation[],
+  options?: { keepalive?: boolean },
+): Promise<SyncPushResponse> {
+  const { response, payload } = await requestJson("/api/sync/push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mutations }),
+    keepalive: options?.keepalive,
+  });
+  assertResponseOk(response, payload, "同步推送失败");
+  return {
+    applied: Number(payload?.applied ?? 0),
+    cursor: Number(payload?.cursor ?? 0),
+  };
 }
 
-export async function importDataBundle(bundle: ExportBundle): Promise<{ updatedAt: string }> {
+export async function importDataBundle(
+  bundle: ExportBundle,
+): Promise<{ updatedAt: string; cursor: number }> {
   const { response, payload } = await requestJson("/api/data/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ bundle }),
   });
   assertResponseOk(response, payload, "导入失败");
-  invalidateListCache();
-  return { updatedAt: (payload?.updatedAt as string) ?? new Date().toISOString() };
+  return {
+    updatedAt: (payload?.updatedAt as string) ?? new Date().toISOString(),
+    cursor: Number(payload?.cursor ?? 0),
+  };
 }
 
 export async function exportDataBundle(): Promise<{ bundle: ExportBundle; updatedAt: string | null }> {

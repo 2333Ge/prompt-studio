@@ -7,15 +7,6 @@ import {
   tagRepository as dexieTagRepository,
   versionRepository as dexieVersionRepository,
 } from "./dexie-repositories";
-import {
-  httpCategoryRepository,
-  httpImportExportRepository,
-  httpPromptRepository,
-  httpResultRepository,
-  httpSchemaRepository,
-  httpTagRepository,
-  httpVersionRepository,
-} from "./http-repositories";
 import type {
   CategoryRepository,
   ImportExportRepository,
@@ -30,30 +21,6 @@ export type DataSourceMode = "local" | "cloud";
 
 let mode: DataSourceMode = "local";
 
-const dexie = {
-  prompt: dexiePromptRepository,
-  category: dexieCategoryRepository,
-  tag: dexieTagRepository,
-  version: dexieVersionRepository,
-  result: dexieResultRepository,
-  schema: dexieSchemaRepository,
-  importExport: dexieImportExportRepository,
-};
-
-const http = {
-  prompt: httpPromptRepository,
-  category: httpCategoryRepository,
-  tag: httpTagRepository,
-  version: httpVersionRepository,
-  result: httpResultRepository,
-  schema: httpSchemaRepository,
-  importExport: httpImportExportRepository,
-};
-
-function active() {
-  return mode === "cloud" ? http : dexie;
-}
-
 export function getDataSourceMode(): DataSourceMode {
   return mode;
 }
@@ -62,22 +29,12 @@ export function setDataSourceMode(next: DataSourceMode) {
   mode = next;
 }
 
-function createProxy<T extends object>(pick: (repos: typeof dexie) => T): T {
-  return new Proxy({} as T, {
-    get(_target, prop, receiver) {
-      const repo = pick(active());
-      const value = Reflect.get(repo, prop, receiver);
-      return typeof value === "function" ? value.bind(repo) : value;
-    },
-  });
-}
-
-export const promptRepository = createProxy((repos) => repos.prompt as PromptRepository);
-export const categoryRepository = createProxy((repos) => repos.category as CategoryRepository);
-export const tagRepository = createProxy((repos) => repos.tag as TagRepository);
-export const versionRepository = createProxy((repos) => repos.version as VersionRepository);
-export const resultRepository = createProxy((repos) => repos.result as ResultRepository);
-export const schemaRepository = createProxy((repos) => repos.schema as SchemaRepository);
-export const importExportRepository = createProxy(
-  (repos) => repos.importExport as ImportExportRepository,
-);
+// Local-first: all UI reads and writes always go straight to IndexedDB (Dexie).
+// Cloud mode runs incremental background sync via src/lib/sync/engine.ts.
+export const promptRepository: PromptRepository = dexiePromptRepository;
+export const categoryRepository: CategoryRepository = dexieCategoryRepository;
+export const tagRepository: TagRepository = dexieTagRepository;
+export const versionRepository: VersionRepository = dexieVersionRepository;
+export const resultRepository: ResultRepository = dexieResultRepository;
+export const schemaRepository: SchemaRepository = dexieSchemaRepository;
+export const importExportRepository: ImportExportRepository = dexieImportExportRepository;

@@ -78,5 +78,9 @@ export function usePrompt(id: string | null) {
     void refresh();
   }, [refresh]);
 
+  useCloudDataRefresh(() => {
+    void refresh();
+  });
+
   return { prompt, loading, refresh };
 }

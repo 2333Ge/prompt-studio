@@ -55,39 +55,41 @@ export function SchemaEditorPanel({
   const [pendingTargetSchemaId, setPendingTargetSchemaId] = useState<string | null>(null);
   const [savingField, setSavingField] = useState<string | null>(null);
   const [templates, setTemplates] = useState<VariableSchema[]>([]);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [fieldSchemaIds, setFieldSchemaIds] = useState<Record<string, string>>({});
 
   const variableNames = variableKey ? variableKey.split("\0") : [];
 
   useEffect(() => {
-    void schemaRepository.getTemplates().then(setTemplates);
-  }, []);
-
-  useEffect(() => {
-    if (variableNames.length === 0) return;
-
     let cancelled = false;
-    void (async () => {
-      const nextSchemaIds: Record<string, string> = {};
-      let schemaIdsChanged = false;
-
-      for (const name of variableNames) {
-        if (name in fieldSchemaIds) continue;
-        const existing = await findGlobalField(name);
-        nextSchemaIds[name] = existing?.schema.id ?? LOCAL_FIELD_SCHEMA_ID;
-        schemaIdsChanged = true;
-      }
-
-      if (!cancelled && schemaIdsChanged) {
-        setFieldSchemaIds((current) => ({ ...current, ...nextSchemaIds }));
-      }
-    })();
-
+    void schemaRepository.getTemplates().then((list) => {
+      if (cancelled) return;
+      setTemplates(list);
+      setTemplatesLoaded(true);
+    });
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!templatesLoaded || variableNames.length === 0) return;
+
+    const nextSchemaIds: Record<string, string> = {};
+    let schemaIdsChanged = false;
+
+    for (const name of variableNames) {
+      if (name in fieldSchemaIds) continue;
+      const owner = templates.find((schema) => name in schema.fields);
+      nextSchemaIds[name] = owner?.id ?? LOCAL_FIELD_SCHEMA_ID;
+      schemaIdsChanged = true;
+    }
+
+    if (schemaIdsChanged) {
+      setFieldSchemaIds((current) => ({ ...current, ...nextSchemaIds }));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variableNames.join("\0")]);
+  }, [templatesLoaded, templates, variableNames.join("\0")]);
 
   // 缺失字段由 usePromptEditor hydrate；此处异步 onFieldsChange 会在 baseline 就绪后覆盖 draft → 误报 dirty
 

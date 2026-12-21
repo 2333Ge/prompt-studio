@@ -1,8 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Braces, FolderTree, Home, Menu, Moon, Settings, Sparkles, Sun, Tags } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Braces,
+  Cloud,
+  CloudOff,
+  FolderTree,
+  Home,
+  Lock,
+  Menu,
+  Moon,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  Sun,
+  Tags,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +27,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { usePrivacyStore, useSettingsStore } from "@/lib/stores";
 import { getDataSourceMode } from "@/lib/repositories";
+import { syncNow, useSyncStore } from "@/lib/sync/engine";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 const navItems = [
   { href: "/prompts", label: "Prompts", icon: Sparkles },
@@ -26,6 +42,60 @@ const navItems = [
 
 function isNavActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function SyncStatusButton() {
+  const router = useRouter();
+  const status = useSyncStore((state) => state.status);
+  const pendingCount = useSyncStore((state) => state.pendingCount);
+  const lastError = useSyncStore((state) => state.lastError);
+
+  const handleClick = () => {
+    if (status === "auth_required") {
+      router.push("/settings");
+      return;
+    }
+    void syncNow().catch((error) => {
+      if (error instanceof Error && error.message !== "SITE_ACCESS_REQUIRED") {
+        toast.error(error.message);
+      }
+    });
+  };
+
+  let label = "已同步";
+  let icon = <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />;
+  if (status === "syncing") {
+    label = "同步中…";
+    icon = <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />;
+  } else if (status === "offline") {
+    label = pendingCount > 0 ? `离线（待同步 ${pendingCount}）` : "离线";
+    icon = <CloudOff className="h-4 w-4 text-muted-foreground" />;
+  } else if (status === "auth_required") {
+    label = "点击前往解锁同步";
+    icon = <Lock className="h-4 w-4 text-amber-500" />;
+  } else if (status === "error") {
+    label = lastError ? `同步失败：${lastError}` : "同步失败，点击重试";
+    icon = <CloudOff className="h-4 w-4 text-destructive" />;
+  } else if (pendingCount > 0) {
+    label = `待同步 ${pendingCount} 条`;
+    icon = <RefreshCw className="h-4 w-4 text-amber-500" />;
+  }
+
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+      onClick={handleClick}
+      title={label}
+      aria-label={label}
+    >
+      {icon}
+      {pendingCount > 0 && status !== "syncing" ? (
+        <span className="tabular-nums">{pendingCount}</span>
+      ) : null}
+    </Button>
+  );
 }
 
 export function AppNav() {
@@ -93,6 +163,7 @@ export function AppNav() {
         </nav>
       </div>
       <div className="flex items-center gap-2">
+        {cloudActive ? <SyncStatusButton /> : null}
         {privacyModeEnabled && (
           <button
             type="button"
