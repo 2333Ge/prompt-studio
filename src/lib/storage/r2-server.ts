@@ -59,12 +59,21 @@ export async function uploadFileToR2(file: File): Promise<string> {
   const endpoint = `https://${config.accountId}.r2.cloudflarestorage.com/${config.bucket}/${key}`;
   const client = createR2Client(config);
 
-  const response = await client.fetch(endpoint, {
+  const body = Buffer.from(await file.arrayBuffer());
+  const signed = await client.sign(endpoint, {
     method: "PUT",
     headers: {
       "Content-Type": file.type || "application/octet-stream",
     },
-    body: Buffer.from(await file.arrayBuffer()),
+  });
+
+  // Pass (url, init) with a Buffer body instead of client.fetch(Request):
+  // Next.js's patched fetch re-wraps Request inputs with `body: req.body` (a ReadableStream),
+  // which causes undici to drop Content-Length and send chunked encoding (rejected by R2 with 411).
+  const response = await fetch(endpoint, {
+    method: "PUT",
+    headers: signed.headers,
+    body,
   });
 
   if (!response.ok) {
